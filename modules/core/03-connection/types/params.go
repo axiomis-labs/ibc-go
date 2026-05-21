@@ -1,7 +1,7 @@
 package types
 
 import (
-	"errors"
+	"fmt"
 	"time"
 )
 
@@ -23,7 +23,7 @@ func DefaultParams() Params {
 // Validate ensures MaxExpectedTimePerBlock is non-zero
 func (p Params) Validate() error {
 	if p.MaxExpectedTimePerBlock == 0 {
-		return errors.New("MaxExpectedTimePerBlock cannot be zero")
+		return fmt.Errorf("MaxExpectedTimePerBlock cannot be zero")
 	}
 	return nil
 }

@@ -3,17 +3,17 @@ package types_test
 import (
 	errorsmod "cosmossdk.io/errors"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
 )
 
-func (s *TypesTestSuite) TestIsValid() {
+func (suite *TypesTestSuite) TestIsValid() {
 	var timeout types.Timeout
 
 	testCases := []struct {
 		name     string
 		malleate func()
-		isValid  bool
+		expPass  bool
 	}{
 		{
 			"success: valid timeout with height and timestamp",
@@ -46,16 +46,21 @@ func (s *TypesTestSuite) TestIsValid() {
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
+		tc := tc
+		suite.Run(tc.name, func() {
 			tc.malleate()
 
 			isValid := timeout.IsValid()
-			s.Require().Equal(tc.isValid, isValid)
+			if tc.expPass {
+				suite.Require().True(isValid)
+			} else {
+				suite.Require().False(isValid)
+			}
 		})
 	}
 }
 
-func (s *TypesTestSuite) TestElapsed() {
+func (suite *TypesTestSuite) TestElapsed() {
 	// elapsed is expected to be true when either timeout height or timestamp
 	// is greater than or equal to 2
 	var (
@@ -126,14 +131,15 @@ func (s *TypesTestSuite) TestElapsed() {
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
+		tc := tc
+		suite.Run(tc.name, func() {
 			elapsed := tc.timeout.Elapsed(height, timestamp)
-			s.Require().Equal(tc.expElapsed, elapsed)
+			suite.Require().Equal(tc.expElapsed, elapsed)
 		})
 	}
 }
 
-func (s *TypesTestSuite) TestErrTimeoutElapsed() {
+func (suite *TypesTestSuite) TestErrTimeoutElapsed() {
 	// elapsed is expected to be true when either timeout height or timestamp
 	// is greater than or equal to 2
 	var (
@@ -184,14 +190,15 @@ func (s *TypesTestSuite) TestErrTimeoutElapsed() {
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
+		tc := tc
+		suite.Run(tc.name, func() {
 			err := tc.timeout.ErrTimeoutElapsed(height, timestamp)
-			s.Require().Equal(tc.expError.Error(), err.Error())
+			suite.Require().Equal(tc.expError.Error(), err.Error())
 		})
 	}
 }
 
-func (s *TypesTestSuite) TestErrTimeoutNotReached() {
+func (suite *TypesTestSuite) TestErrTimeoutNotReached() {
 	// elapsed is expected to be true when either timeout height or timestamp
 	// is greater than or equal to 2
 	var (
@@ -222,9 +229,10 @@ func (s *TypesTestSuite) TestErrTimeoutNotReached() {
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
+		tc := tc
+		suite.Run(tc.name, func() {
 			err := tc.timeout.ErrTimeoutNotReached(height, timestamp)
-			s.Require().Equal(tc.expError.Error(), err.Error())
+			suite.Require().Equal(tc.expError.Error(), err.Error())
 		})
 	}
 }

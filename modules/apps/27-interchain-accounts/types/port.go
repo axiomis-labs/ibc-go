@@ -1,6 +1,7 @@
 package types
 
 import (
+	"fmt"
 	"strings"
 
 	errorsmod "cosmossdk.io/errors"
@@ -12,6 +13,5 @@ func NewControllerPortID(owner string) (string, error) {
 		return "", errorsmod.Wrap(ErrInvalidAccountAddress, "owner address cannot be empty")
 	}
 
-	ownerWithPrefix := ControllerPortPrefix + owner
-	return ownerWithPrefix, nil
+	return fmt.Sprint(ControllerPortPrefix, owner), nil
 }

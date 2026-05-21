@@ -8,10 +8,10 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/types/kv"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/03-connection/simulation"
-	"github.com/cosmos/ibc-go/v11/modules/core/03-connection/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v11/testing/simapp"
+	"github.com/cosmos/ibc-go/v8/modules/core/03-connection/simulation"
+	"github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/testing/simapp"
 )
 
 func TestDecodeStore(t *testing.T) {
@@ -55,6 +55,7 @@ func TestDecodeStore(t *testing.T) {
 	}
 
 	for i, tt := range tests {
+		i, tt := i, tt
 		t.Run(tt.name, func(t *testing.T) {
 			res, found := simulation.NewDecodeStore(cdc, kvPairs.Pairs[i], kvPairs.Pairs[i])
 			if i == len(tests)-1 {

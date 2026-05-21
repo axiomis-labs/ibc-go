@@ -1,28 +1,23 @@
 package ibctesting
 
 import (
-	"errors"
 	"fmt"
 	"math/rand"
-	"strings"
 	"testing"
 
-	"github.com/cosmos/gogoproto/proto"
 	"github.com/stretchr/testify/require"
 
-	"github.com/cosmos/cosmos-sdk/codec"
-	sdk "github.com/cosmos/cosmos-sdk/types"
 	govtypesv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 
 	abci "github.com/cometbft/cometbft/abci/types"
-	cmttypes "github.com/cometbft/cometbft/types"
+	tmtypes "github.com/cometbft/cometbft/types"
 )
 
-// ApplyValSetChanges takes in cmttypes.ValidatorSet and []abci.ValidatorUpdate and will return a new cmttypes.ValidatorSet which has the
+// ApplyValSetChanges takes in tmtypes.ValidatorSet and []abci.ValidatorUpdate and will return a new tmtypes.ValidatorSet which has the
 // provided validator updates applied to the provided validator set.
-func ApplyValSetChanges(tb testing.TB, valSet *cmttypes.ValidatorSet, valUpdates []abci.ValidatorUpdate) *cmttypes.ValidatorSet {
+func ApplyValSetChanges(tb testing.TB, valSet *tmtypes.ValidatorSet, valUpdates []abci.ValidatorUpdate) *tmtypes.ValidatorSet {
 	tb.Helper()
-	updates, err := cmttypes.PB2TM.ValidatorUpdates(valUpdates)
+	updates, err := tmtypes.PB2TM.ValidatorUpdates(valUpdates)
 	require.NoError(tb, err)
 
 	// must copy since validator set will mutate with UpdateWithChangeSet
@@ -63,35 +58,4 @@ func GenerateString(length uint) string {
 		bytes[i] = charset[rand.Intn(len(charset))]
 	}
 	return string(bytes)
-}
-
-// UnmarshalMsgResponses parse out msg responses from a transaction result
-func UnmarshalMsgResponses(cdc codec.Codec, data []byte, msgs ...proto.Message) error {
-	var txMsgData sdk.TxMsgData
-	if err := cdc.Unmarshal(data, &txMsgData); err != nil {
-		return err
-	}
-
-	if len(msgs) != len(txMsgData.MsgResponses) {
-		return fmt.Errorf("expected %d message responses but got %d", len(msgs), len(txMsgData.MsgResponses))
-	}
-
-	for i, msg := range msgs {
-		if err := cdc.Unmarshal(txMsgData.MsgResponses[i].Value, msg); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// RequireErrorIsOrContains verifies that the passed error is either a target error or contains its error message.
-func RequireErrorIsOrContains(t *testing.T, err, targetError error, msgAndArgs ...any) {
-	t.Helper()
-	require.Error(t, err)
-	require.True(
-		t,
-		errors.Is(err, targetError) ||
-			strings.Contains(err.Error(), targetError.Error()),
-		msgAndArgs...)
 }

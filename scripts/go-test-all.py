@@ -28,13 +28,25 @@ def find_go_modules(directory):
 def run_tests_for_module(module, *runargs):
     """ Run the unit tests for the given module. """
     os.chdir(module)
-    
+
     print(f"Running unit tests for {module}")
 
     # add runargs to test_command
-    test_command = f'go test -mod=readonly {" ".join(runargs)}'
-    print(f"Running command: {test_command}")
-    result = subprocess.run(test_command, shell=True)
+    test_command = f'go test -mod=readonly {" ".join(runargs)} ./...'
+    result = subprocess.run(test_command, shell=True, capture_output=True, text=True)
+
+    if result.stdout:
+        print(result.stdout, end="")
+
+    if result.stderr:
+        print(result.stderr, end="")
+
+    # Go 1.26.x exits non-zero for empty modules when "./..." matches no packages.
+    # These nested modules are intentionally package-less and should not fail the test run.
+    combined_output = f"{result.stdout}{result.stderr}"
+    if result.returncode != 0 and "no packages to test" in combined_output:
+        return 0
+
     return result.returncode
 
 

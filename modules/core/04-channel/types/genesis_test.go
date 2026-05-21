@@ -5,9 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
 )
 
 const (
@@ -28,12 +26,12 @@ func TestValidateGenesis(t *testing.T) {
 	testCases := []struct {
 		name     string
 		genState types.GenesisState
-		expErr   error
+		expPass  bool
 	}{
 		{
 			name:     "default",
 			genState: types.DefaultGenesisState(),
-			expErr:   nil,
+			expPass:  true,
 		},
 		{
 			name: "valid genesis",
@@ -70,7 +68,7 @@ func TestValidateGenesis(t *testing.T) {
 				},
 				2,
 			),
-			expErr: nil,
+			expPass: true,
 		},
 		{
 			name: "invalid channel",
@@ -83,7 +81,7 @@ func TestValidateGenesis(t *testing.T) {
 					),
 				},
 			},
-			expErr: host.ErrInvalidID,
+			expPass: false,
 		},
 		{
 			name: "invalid ack",
@@ -92,7 +90,7 @@ func TestValidateGenesis(t *testing.T) {
 					types.NewPacketState(testPort2, testChannel2, 1, nil),
 				},
 			},
-			expErr: types.ErrInvalidAcknowledgement,
+			expPass: false,
 		},
 		{
 			name: "invalid commitment",
@@ -101,7 +99,7 @@ func TestValidateGenesis(t *testing.T) {
 					types.NewPacketState(testPort1, testChannel1, 1, nil),
 				},
 			},
-			expErr: types.ErrInvalidCommitment,
+			expPass: false,
 		},
 		{
 			name: "invalid send seq",
@@ -110,7 +108,7 @@ func TestValidateGenesis(t *testing.T) {
 					types.NewPacketSequence(testPort1, testChannel1, 0),
 				},
 			},
-			expErr: ibcerrors.ErrInvalidSequence,
+			expPass: false,
 		},
 		{
 			name: "invalid recv seq",
@@ -119,7 +117,7 @@ func TestValidateGenesis(t *testing.T) {
 					types.NewPacketSequence(testPort1, "(testChannel1)", 1),
 				},
 			},
-			expErr: host.ErrInvalidID,
+			expPass: false,
 		},
 		{
 			name: "invalid recv seq 2",
@@ -128,7 +126,7 @@ func TestValidateGenesis(t *testing.T) {
 					types.NewPacketSequence("(testPort1)", testChannel1, 1),
 				},
 			},
-			expErr: host.ErrInvalidID,
+			expPass: false,
 		},
 		{
 			name: "invalid ack seq",
@@ -137,7 +135,7 @@ func TestValidateGenesis(t *testing.T) {
 					types.NewPacketSequence(testPort1, "(testChannel1)", 1),
 				},
 			},
-			expErr: types.ErrInvalidAcknowledgement,
+			expPass: false,
 		},
 		{
 			name: "invalid channel identifier",
@@ -174,7 +172,7 @@ func TestValidateGenesis(t *testing.T) {
 				},
 				0,
 			),
-			expErr: host.ErrInvalidID,
+			expPass: false,
 		},
 		{
 			name: "next channel sequence is less than maximum channel identifier sequence used",
@@ -211,17 +209,17 @@ func TestValidateGenesis(t *testing.T) {
 				},
 				0,
 			),
-			expErr: ibcerrors.ErrInvalidSequence,
+			expPass: false,
 		},
 	}
 
 	for _, tc := range testCases {
+		tc := tc
 		err := tc.genState.Validate()
-		if tc.expErr == nil {
+		if tc.expPass {
 			require.NoError(t, err, tc.name)
 		} else {
 			require.Error(t, err, tc.name)
-			require.ErrorIs(t, err, tc.expErr)
 		}
 	}
 }

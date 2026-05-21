@@ -3,14 +3,15 @@ package simapp
 import (
 	"fmt"
 
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+	storetypes "cosmossdk.io/store/types"
+
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	callbacktypes "github.com/cosmos/ibc-go/v11/modules/apps/callbacks/types"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibcmock "github.com/cosmos/ibc-go/v11/testing/mock"
+	callbacktypes "github.com/cosmos/ibc-go/modules/apps/callbacks/types"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibcmock "github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 // MockKeeper implements callbacktypes.ContractKeeper
@@ -45,45 +46,6 @@ type ContractKeeper struct {
 	key storetypes.StoreKey
 
 	Counters map[callbacktypes.CallbackType]int
-
-	IBCSendPacketCallbackFn func(
-		cachedCtx sdk.Context,
-		sourcePort string,
-		sourceChannel string,
-		timeoutHeight clienttypes.Height,
-		timeoutTimestamp uint64,
-		packetData []byte,
-		contractAddress,
-		packetSenderAddress string,
-		version string,
-	) error
-
-	IBCOnAcknowledgementPacketCallbackFn func(
-		cachedCtx sdk.Context,
-		packet channeltypes.Packet,
-		acknowledgement []byte,
-		relayer sdk.AccAddress,
-		contractAddress,
-		packetSenderAddress string,
-		version string,
-	) error
-
-	IBCOnTimeoutPacketCallbackFn func(
-		cachedCtx sdk.Context,
-		packet channeltypes.Packet,
-		relayer sdk.AccAddress,
-		contractAddress,
-		packetSenderAddress string,
-		version string,
-	) error
-
-	IBCReceivePacketCallbackFn func(
-		cachedCtx sdk.Context,
-		packet ibcexported.PacketI,
-		ack ibcexported.Acknowledgement,
-		contractAddress string,
-		version string,
-	) error
 }
 
 // SetStateEntryCounter sets state entry counter. The number of stateful
@@ -103,39 +65,21 @@ func (k ContractKeeper) GetStateEntryCounter(ctx sdk.Context) uint8 {
 	return bz[0]
 }
 
-// IncrementStateEntryCounter increments the stateful callback counter in state.
+// IncrementStatefulCounter increments the stateful callback counter in state.
 func (k ContractKeeper) IncrementStateEntryCounter(ctx sdk.Context) {
 	count := k.GetStateEntryCounter(ctx)
 	k.SetStateEntryCounter(ctx, count+1)
 }
 
-// NewContractKeeper creates a new mock ContractKeeper.
-func NewContractKeeper(key storetypes.StoreKey) *ContractKeeper {
-	k := &ContractKeeper{
+// NewKeeper creates a new mock ContractKeeper.
+func NewContractKeeper(key storetypes.StoreKey) ContractKeeper {
+	return ContractKeeper{
 		key:      key,
 		Counters: make(map[callbacktypes.CallbackType]int),
 	}
-
-	k.IBCSendPacketCallbackFn = func(ctx sdk.Context, _, _ string, _ clienttypes.Height, _ uint64, _ []byte, contractAddress, _, _ string) error {
-		return k.ProcessMockCallback(ctx, callbacktypes.CallbackTypeSendPacket, contractAddress)
-	}
-
-	k.IBCOnAcknowledgementPacketCallbackFn = func(ctx sdk.Context, _ channeltypes.Packet, _ []byte, _ sdk.AccAddress, contractAddress, _, _ string) error {
-		return k.ProcessMockCallback(ctx, callbacktypes.CallbackTypeAcknowledgementPacket, contractAddress)
-	}
-
-	k.IBCOnTimeoutPacketCallbackFn = func(ctx sdk.Context, _ channeltypes.Packet, _ sdk.AccAddress, contractAddress, _, _ string) error {
-		return k.ProcessMockCallback(ctx, callbacktypes.CallbackTypeTimeoutPacket, contractAddress)
-	}
-
-	k.IBCReceivePacketCallbackFn = func(ctx sdk.Context, _ ibcexported.PacketI, _ ibcexported.Acknowledgement, contractAddress, _ string) error {
-		return k.ProcessMockCallback(ctx, callbacktypes.CallbackTypeReceivePacket, contractAddress)
-	}
-
-	return k
 }
 
-// IBCSendPacketCallback increments the stateful entry counter and the send_packet callback counter.
+// IBCPacketSendCallback increments the stateful entry counter and the send_packet callback counter.
 // This function:
 //   - returns MockApplicationCallbackError and consumes half the remaining gas if the contract address is ErrorContract
 //   - Oog panics and consumes all the remaining gas + 1 if the contract address is OogPanicContract
@@ -150,10 +94,9 @@ func (k ContractKeeper) IBCSendPacketCallback(
 	timeoutTimestamp uint64,
 	packetData []byte,
 	contractAddress,
-	packetSenderAddress,
-	version string,
+	packetSenderAddress string,
 ) error {
-	return k.IBCSendPacketCallbackFn(ctx, sourcePort, sourceChannel, timeoutHeight, timeoutTimestamp, packetData, contractAddress, packetSenderAddress, version)
+	return k.processMockCallback(ctx, callbacktypes.CallbackTypeSendPacket, contractAddress)
 }
 
 // IBCOnAcknowledgementPacketCallback increments the stateful entry counter and the acknowledgement_packet callback counter.
@@ -169,10 +112,9 @@ func (k ContractKeeper) IBCOnAcknowledgementPacketCallback(
 	acknowledgement []byte,
 	relayer sdk.AccAddress,
 	contractAddress,
-	packetSenderAddress,
-	version string,
+	packetSenderAddress string,
 ) error {
-	return k.IBCOnAcknowledgementPacketCallbackFn(ctx, packet, acknowledgement, relayer, contractAddress, packetSenderAddress, version)
+	return k.processMockCallback(ctx, callbacktypes.CallbackTypeAcknowledgementPacket, contractAddress)
 }
 
 // IBCOnTimeoutPacketCallback increments the stateful entry counter and the timeout_packet callback counter.
@@ -187,10 +129,9 @@ func (k ContractKeeper) IBCOnTimeoutPacketCallback(
 	packet channeltypes.Packet,
 	relayer sdk.AccAddress,
 	contractAddress,
-	packetSenderAddress,
-	version string,
+	packetSenderAddress string,
 ) error {
-	return k.IBCOnTimeoutPacketCallbackFn(ctx, packet, relayer, contractAddress, packetSenderAddress, version)
+	return k.processMockCallback(ctx, callbacktypes.CallbackTypeTimeoutPacket, contractAddress)
 }
 
 // IBCReceivePacketCallback increments the stateful entry counter and the receive_packet callback counter.
@@ -204,13 +145,12 @@ func (k ContractKeeper) IBCReceivePacketCallback(
 	ctx sdk.Context,
 	packet ibcexported.PacketI,
 	ack ibcexported.Acknowledgement,
-	contractAddress,
-	version string,
+	contractAddress string,
 ) error {
-	return k.IBCReceivePacketCallbackFn(ctx, packet, ack, contractAddress, version)
+	return k.processMockCallback(ctx, callbacktypes.CallbackTypeReceivePacket, contractAddress)
 }
 
-// ProcessMockCallback processes a mock callback.
+// processMockCallback processes a mock callback.
 // It increments the stateful entry counter and the callback counter.
 // This function:
 //   - returns MockApplicationCallbackError and consumes half the remaining gas if the contract address is ErrorContract
@@ -218,7 +158,7 @@ func (k ContractKeeper) IBCReceivePacketCallback(
 //   - returns MockApplicationCallbackError and consumes all the remaining gas + 1 if the contract address is OogErrorContract
 //   - Panics and consumes half the remaining gas if the contract address is PanicContract
 //   - returns nil and consumes half the remaining gas if the contract address is SuccessContract or any other value
-func (k ContractKeeper) ProcessMockCallback(
+func (k ContractKeeper) processMockCallback(
 	ctx sdk.Context,
 	callbackType callbacktypes.CallbackType,
 	contractAddress string,

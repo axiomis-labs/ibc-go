@@ -2,44 +2,38 @@ package types
 
 import (
 	errorsmod "cosmossdk.io/errors"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
 
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 var (
 	_ sdk.Msg = (*MsgCreateClient)(nil)
 	_ sdk.Msg = (*MsgUpdateClient)(nil)
+	_ sdk.Msg = (*MsgSubmitMisbehaviour)(nil)
 	_ sdk.Msg = (*MsgUpgradeClient)(nil)
 	_ sdk.Msg = (*MsgUpdateParams)(nil)
 	_ sdk.Msg = (*MsgIBCSoftwareUpgrade)(nil)
 	_ sdk.Msg = (*MsgRecoverClient)(nil)
-	_ sdk.Msg = (*MsgDeleteClientCreator)(nil)
 
 	_ sdk.HasValidateBasic = (*MsgCreateClient)(nil)
 	_ sdk.HasValidateBasic = (*MsgUpdateClient)(nil)
+	_ sdk.HasValidateBasic = (*MsgSubmitMisbehaviour)(nil)
 	_ sdk.HasValidateBasic = (*MsgUpgradeClient)(nil)
 	_ sdk.HasValidateBasic = (*MsgUpdateParams)(nil)
 	_ sdk.HasValidateBasic = (*MsgIBCSoftwareUpgrade)(nil)
 	_ sdk.HasValidateBasic = (*MsgRecoverClient)(nil)
-	_ sdk.HasValidateBasic = (*MsgDeleteClientCreator)(nil)
 
 	_ codectypes.UnpackInterfacesMessage = (*MsgCreateClient)(nil)
 	_ codectypes.UnpackInterfacesMessage = (*MsgUpdateClient)(nil)
+	_ codectypes.UnpackInterfacesMessage = (*MsgSubmitMisbehaviour)(nil)
 	_ codectypes.UnpackInterfacesMessage = (*MsgUpgradeClient)(nil)
 	_ codectypes.UnpackInterfacesMessage = (*MsgIBCSoftwareUpgrade)(nil)
-)
-
-const (
-	// MaxClientStateSize is the maximum allowed size of the client state in bytes. (This is an arbitrarily chosen value)
-	MaxClientStateSize = 32768
-	// MaxConsensusStateSize is the maximum allowed size of the consensus state in bytes. (This is an arbitrarily chosen value)
-	MaxConsensusStateSize = 32768
 )
 
 // NewMsgCreateClient creates a new MsgCreateClient instance
@@ -69,20 +63,12 @@ func (msg MsgCreateClient) ValidateBasic() error {
 	if err != nil {
 		return errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: %v", err)
 	}
-	// validate the total size of client state
-	if len(msg.ClientState.Value) > MaxClientStateSize {
-		return errorsmod.Wrapf(ibcerrors.ErrTooLarge, "client state size %d exceeds max size %d", len(msg.ClientState.Value), MaxClientStateSize)
-	}
 	clientState, err := UnpackClientState(msg.ClientState)
 	if err != nil {
 		return err
 	}
 	if err := clientState.Validate(); err != nil {
 		return err
-	}
-	// validate the total size of consensus state
-	if len(msg.ConsensusState.Value) > MaxConsensusStateSize {
-		return errorsmod.Wrapf(ibcerrors.ErrTooLarge, "consensus state size %d exceeds max size %d", len(msg.ConsensusState.Value), MaxConsensusStateSize)
 	}
 	consensusState, err := UnpackConsensusState(msg.ConsensusState)
 	if err != nil {
@@ -95,6 +81,15 @@ func (msg MsgCreateClient) ValidateBasic() error {
 		return errorsmod.Wrap(err, "client type does not meet naming constraints")
 	}
 	return consensusState.ValidateBasic()
+}
+
+// GetSigners implements sdk.Msg
+func (msg MsgCreateClient) GetSigners() []sdk.AccAddress {
+	accAddr, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{accAddr}
 }
 
 // UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
@@ -139,6 +134,15 @@ func (msg MsgUpdateClient) ValidateBasic() error {
 	return host.ClientIdentifierValidator(msg.ClientId)
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgUpdateClient) GetSigners() []sdk.AccAddress {
+	accAddr, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{accAddr}
+}
+
 // UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
 func (msg MsgUpdateClient) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
 	var clientMsg exported.ClientMessage
@@ -176,7 +180,7 @@ func (msg MsgUpgradeClient) ValidateBasic() error {
 	if err != nil {
 		return err
 	}
-	// will not validate consensus state here since the trusted kernel may not form a valid consensus state.
+	// will not validate consensus state here since the trusted kernel may not form a valid consenus state.
 	// client implementations are responsible for ensuring client can submit new headers against this consensus state.
 	consensusState, err := UnpackConsensusState(msg.ConsensusState)
 	if err != nil {
@@ -200,6 +204,15 @@ func (msg MsgUpgradeClient) ValidateBasic() error {
 	return host.ClientIdentifierValidator(msg.ClientId)
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgUpgradeClient) GetSigners() []sdk.AccAddress {
+	accAddr, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{accAddr}
+}
+
 // UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
 func (msg MsgUpgradeClient) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
 	var (
@@ -210,6 +223,52 @@ func (msg MsgUpgradeClient) UnpackInterfaces(unpacker codectypes.AnyUnpacker) er
 		return err
 	}
 	return unpacker.UnpackAny(msg.ConsensusState, &consState)
+}
+
+// NewMsgSubmitMisbehaviour creates a new MsgSubmitMisbehaviour instance.
+func NewMsgSubmitMisbehaviour(clientID string, misbehaviour exported.ClientMessage, signer string) (*MsgSubmitMisbehaviour, error) {
+	anyMisbehaviour, err := PackClientMessage(misbehaviour)
+	if err != nil {
+		return nil, err
+	}
+
+	return &MsgSubmitMisbehaviour{
+		ClientId:     clientID,
+		Misbehaviour: anyMisbehaviour,
+		Signer:       signer,
+	}, nil
+}
+
+// ValidateBasic performs basic (non-state-dependant) validation on a MsgSubmitMisbehaviour.
+func (msg MsgSubmitMisbehaviour) ValidateBasic() error {
+	_, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		return errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: %v", err)
+	}
+	misbehaviour, err := UnpackClientMessage(msg.Misbehaviour)
+	if err != nil {
+		return err
+	}
+	if err := misbehaviour.ValidateBasic(); err != nil {
+		return err
+	}
+
+	return host.ClientIdentifierValidator(msg.ClientId)
+}
+
+// GetSigners returns the single expected signer for a MsgSubmitMisbehaviour.
+func (msg MsgSubmitMisbehaviour) GetSigners() []sdk.AccAddress {
+	accAddr, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{accAddr}
+}
+
+// UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
+func (msg MsgSubmitMisbehaviour) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
+	var misbehaviour exported.ClientMessage
+	return unpacker.UnpackAny(msg.Misbehaviour, &misbehaviour)
 }
 
 // NewMsgRecoverClient creates a new MsgRecoverClient instance
@@ -240,6 +299,15 @@ func (msg *MsgRecoverClient) ValidateBasic() error {
 	}
 
 	return nil
+}
+
+// GetSigners returns the expected signers for a MsgRecoverClient message.
+func (msg *MsgRecoverClient) GetSigners() []sdk.AccAddress {
+	accAddr, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{accAddr}
 }
 
 // NewMsgIBCSoftwareUpgrade creates a new MsgIBCSoftwareUpgrade instance
@@ -275,6 +343,15 @@ func (msg *MsgIBCSoftwareUpgrade) ValidateBasic() error {
 	return msg.Plan.ValidateBasic()
 }
 
+// GetSigners returns the expected signers for a MsgIBCSoftwareUpgrade message.
+func (msg *MsgIBCSoftwareUpgrade) GetSigners() []sdk.AccAddress {
+	accAddr, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{accAddr}
+}
+
 // UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
 func (msg *MsgIBCSoftwareUpgrade) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
 	return unpacker.UnpackAny(msg.UpgradedClientState, new(exported.ClientState))
@@ -288,32 +365,19 @@ func NewMsgUpdateParams(signer string, params Params) *MsgUpdateParams {
 	}
 }
 
+// GetSigners returns the expected signers for a MsgUpdateParams message.
+func (msg *MsgUpdateParams) GetSigners() []sdk.AccAddress {
+	accAddr, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{accAddr}
+}
+
 // ValidateBasic performs basic checks on a MsgUpdateParams.
 func (msg *MsgUpdateParams) ValidateBasic() error {
 	if _, err := sdk.AccAddressFromBech32(msg.Signer); err != nil {
 		return errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: %v", err)
 	}
 	return msg.Params.Validate()
-}
-
-// NewMsgDeleteClientCreator creates a new instance of MsgDeleteClientCreator.
-func NewMsgDeleteClientCreator(clientID string, signer string) *MsgDeleteClientCreator {
-	return &MsgDeleteClientCreator{
-		ClientId: clientID,
-		Signer:   signer,
-	}
-}
-
-// ValidateBasic performs basic validation of the MsgDeleteClientCreator fields.
-func (msg *MsgDeleteClientCreator) ValidateBasic() error {
-	if _, err := sdk.AccAddressFromBech32(msg.Signer); err != nil {
-		return errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: %v", err)
-	}
-	if err := host.ClientIdentifierValidator(msg.ClientId); err != nil {
-		return err
-	}
-	if !IsValidClientID(msg.ClientId) {
-		return errorsmod.Wrapf(host.ErrInvalidID, "client ID %s must be in valid format: {string}-{number}", msg.ClientId)
-	}
-	return nil
 }

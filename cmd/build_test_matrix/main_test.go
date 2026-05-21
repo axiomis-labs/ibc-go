@@ -1,14 +1,13 @@
 package main
 
 import (
-	"cmp"
 	"os"
 	"path"
-	"slices"
+	"sort"
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/assert"
 )
 
 const (
@@ -18,10 +17,10 @@ const (
 )
 
 func TestGetGithubActionMatrixForTests(t *testing.T) {
-	t.Run("empty dir with no test cases fails", func(t *testing.T) {
+	t.Run("empty dir does not fail", func(t *testing.T) {
 		testingDir := t.TempDir()
 		_, err := getGithubActionMatrixForTests(testingDir, "", "", nil)
-		require.Error(t, err)
+		assert.NoError(t, err)
 	})
 
 	t.Run("only test functions are picked up", func(t *testing.T) {
@@ -29,7 +28,7 @@ func TestGetGithubActionMatrixForTests(t *testing.T) {
 		createFileWithTestSuiteAndTests(t, "FeeMiddlewareTestSuite", "TestA", "TestB", testingDir, goTestFileNameOne)
 
 		gh, err := getGithubActionMatrixForTests(testingDir, "", "", nil)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 
 		expected := GithubActionTestMatrix{
 			Include: []TestSuitePair{
@@ -52,7 +51,7 @@ func TestGetGithubActionMatrixForTests(t *testing.T) {
 		createFileWithTestSuiteAndTests(t, "TransferTestSuite", "TestC", "TestD", testingDir, goTestFileNameTwo)
 
 		gh, err := getGithubActionMatrixForTests(testingDir, "", "", nil)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 
 		expected := GithubActionTestMatrix{
 			Include: []TestSuitePair{
@@ -84,7 +83,7 @@ func TestGetGithubActionMatrixForTests(t *testing.T) {
 		createFileWithTestSuiteAndTests(t, "TransferTestSuite", "TestC", "TestD", testingDir, goTestFileNameTwo)
 
 		gh, err := getGithubActionMatrixForTests(testingDir, "TestA", "TestFeeMiddlewareTestSuite", nil)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 
 		expected := GithubActionTestMatrix{
 			Include: []TestSuitePair{
@@ -103,16 +102,16 @@ func TestGetGithubActionMatrixForTests(t *testing.T) {
 		createFileWithTestSuiteAndTests(t, "FeeMiddlewareTestSuite", "TestA", "TestB", testingDir, goTestFileNameOne)
 
 		_, err := getGithubActionMatrixForTests(testingDir, "TestThatDoesntExist", "TestFeeMiddlewareTestSuite", nil)
-		require.Error(t, err)
+		assert.Error(t, err)
 	})
 
-	t.Run("non test files are skipped", func(t *testing.T) {
+	t.Run("non test files are not picked up", func(t *testing.T) {
 		testingDir := t.TempDir()
 		createFileWithTestSuiteAndTests(t, "FeeMiddlewareTestSuite", "TestA", "TestB", testingDir, nonTestFile)
 
 		gh, err := getGithubActionMatrixForTests(testingDir, "", "", nil)
-		require.Error(t, err)
-		require.Empty(t, gh.Include)
+		assert.NoError(t, err)
+		assert.Empty(t, gh.Include)
 	})
 
 	t.Run("fails when there are multiple suite runs", func(t *testing.T) {
@@ -132,10 +131,10 @@ type FeeMiddlewareTestSuite struct {}
 `
 
 		err := os.WriteFile(path.Join(testingDir, goTestFileNameOne), []byte(fileWithTwoSuites), os.FileMode(0o777))
-		require.NoError(t, err)
+		assert.NoError(t, err)
 
 		_, err = getGithubActionMatrixForTests(testingDir, "", "", nil)
-		require.Error(t, err)
+		assert.Error(t, err)
 	})
 }
 
@@ -143,22 +142,24 @@ func assertGithubActionTestMatricesEqual(t *testing.T, expected, actual GithubAc
 	t.Helper()
 	// sort by both suite and test as the order of the end result does not matter as
 	// all tests will be run.
-	slices.SortStableFunc(expected.Include, func(a, b TestSuitePair) int {
-		if diff := cmp.Compare(a.EntryPoint, b.EntryPoint); diff != 0 {
-			return diff
+	sort.SliceStable(expected.Include, func(i, j int) bool {
+		memberI := expected.Include[i]
+		memberJ := expected.Include[j]
+		if memberI.EntryPoint == memberJ.EntryPoint {
+			return memberI.Test < memberJ.Test
 		}
-
-		return cmp.Compare(a.Test, b.Test)
+		return memberI.EntryPoint < memberJ.EntryPoint
 	})
 
-	slices.SortStableFunc(actual.Include, func(a, b TestSuitePair) int {
-		if diff := cmp.Compare(a.EntryPoint, b.EntryPoint); diff != 0 {
-			return diff
+	sort.SliceStable(actual.Include, func(i, j int) bool {
+		memberI := actual.Include[i]
+		memberJ := actual.Include[j]
+		if memberI.EntryPoint == memberJ.EntryPoint {
+			return memberI.Test < memberJ.Test
 		}
-
-		return cmp.Compare(a.Test, b.Test)
+		return memberI.EntryPoint < memberJ.EntryPoint
 	})
-	require.Equal(t, expected.Include, actual.Include)
+	assert.Equal(t, expected.Include, actual.Include)
 }
 
 func goTestFileContents(suiteName, fnName1, fnName2 string) string {
@@ -186,5 +187,5 @@ func createFileWithTestSuiteAndTests(t *testing.T, suiteName, fn1Name, fn2Name, 
 	t.Helper()
 	goFileContents := goTestFileContents(suiteName, fn1Name, fn2Name)
 	err := os.WriteFile(path.Join(dir, filename), []byte(goFileContents), os.FileMode(0o777))
-	require.NoError(t, err)
+	assert.NoError(t, err)
 }

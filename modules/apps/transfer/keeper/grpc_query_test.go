@@ -1,7 +1,6 @@
 package keeper_test
 
 import (
-	"errors"
 	"fmt"
 
 	sdkmath "cosmossdk.io/math"
@@ -9,193 +8,182 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-func (s *KeeperTestSuite) TestQueryDenom() {
+func (suite *KeeperTestSuite) TestQueryDenomTrace() {
 	var (
-		req      *types.QueryDenomRequest
-		expDenom types.Denom
+		req      *types.QueryDenomTraceRequest
+		expTrace types.DenomTrace
 	)
 
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success: correct ibc denom",
 			func() {
-				expDenom = types.NewDenom(
-					"uatom",                                //nolint:goconst
-					types.NewHop("transfer", "channelToA"), //nolint:goconst
-					types.NewHop("transfer", "channelToB"), //nolint:goconst
-				)
-				s.chainA.GetSimApp().TransferKeeper.SetDenom(s.chainA.GetContext(), expDenom)
+				expTrace.Path = "transfer/channelToA/transfer/channelToB" //nolint:goconst
+				expTrace.BaseDenom = "uatom"                              //nolint:goconst
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(suite.chainA.GetContext(), expTrace)
 
-				req = &types.QueryDenomRequest{
-					Hash: expDenom.IBCDenom(),
+				req = &types.QueryDenomTraceRequest{
+					Hash: expTrace.IBCDenom(),
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success: correct hex hash",
 			func() {
-				expDenom = types.NewDenom(
-					"uatom",                                //nolint:goconst
-					types.NewHop("transfer", "channelToA"), //nolint:goconst
-					types.NewHop("transfer", "channelToB"), //nolint:goconst
-				)
-				s.chainA.GetSimApp().TransferKeeper.SetDenom(s.chainA.GetContext(), expDenom)
+				expTrace.Path = "transfer/channelToA/transfer/channelToB"
+				expTrace.BaseDenom = "uatom"
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(suite.chainA.GetContext(), expTrace)
 
-				req = &types.QueryDenomRequest{
-					Hash: expDenom.Hash().String(),
+				req = &types.QueryDenomTraceRequest{
+					Hash: expTrace.Hash().String(),
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"failure: invalid hash",
 			func() {
-				req = &types.QueryDenomRequest{
+				req = &types.QueryDenomTraceRequest{
 					Hash: "!@#!@#!",
 				}
 			},
-			errors.New("invalid denom trace hash"),
+			false,
 		},
 		{
 			"failure: not found denom trace",
 			func() {
-				expDenom = types.NewDenom(
-					"uatom",                                //nolint:goconst
-					types.NewHop("transfer", "channelToA"), //nolint:goconst
-					types.NewHop("transfer", "channelToB"), //nolint:goconst
-				)
-
-				req = &types.QueryDenomRequest{
-					Hash: expDenom.IBCDenom(),
+				expTrace.Path = "transfer/channelToA/transfer/channelToB"
+				expTrace.BaseDenom = "uatom"
+				req = &types.QueryDenomTraceRequest{
+					Hash: expTrace.IBCDenom(),
 				}
 			},
-			errors.New("denomination not found"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
 			tc := tc
-			s.SetupTest() // reset
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			res, err := s.chainA.GetSimApp().TransferKeeper.Denom(ctx, req)
+			res, err := suite.chainA.GetSimApp().TransferKeeper.DenomTrace(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(&expDenom, res.Denom)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(&expTrace, res.DenomTrace)
 			} else {
-				ibctesting.RequireErrorIsOrContains(s.T(), err, tc.expErr, err.Error())
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryDenoms() {
+func (suite *KeeperTestSuite) TestQueryDenomTraces() {
 	var (
-		req       *types.QueryDenomsRequest
-		expDenoms = types.Denoms(nil)
+		req       *types.QueryDenomTracesRequest
+		expTraces = types.Traces(nil)
 	)
 
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty pagination",
 			func() {
-				req = &types.QueryDenomsRequest{}
+				req = &types.QueryDenomTracesRequest{}
 			},
-			nil,
+			true,
 		},
 		{
 			"success",
 			func() {
-				expDenoms = append(expDenoms, types.NewDenom("uatom"))
-				expDenoms = append(expDenoms, types.NewDenom("uatom", types.NewHop("transfer", "channelToB")))
-				expDenoms = append(expDenoms, types.NewDenom("uatom", types.NewHop("transfer", "channelToA"), types.NewHop("transfer", "channelToB")))
+				expTraces = append(expTraces, types.DenomTrace{Path: "", BaseDenom: "uatom"})
+				expTraces = append(expTraces, types.DenomTrace{Path: "transfer/channelToB", BaseDenom: "uatom"})
+				expTraces = append(expTraces, types.DenomTrace{Path: "transfer/channelToA/transfer/channelToB", BaseDenom: "uatom"})
 
-				for _, trace := range expDenoms {
-					s.chainA.GetSimApp().TransferKeeper.SetDenom(s.chainA.GetContext(), trace)
+				for _, trace := range expTraces {
+					suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(suite.chainA.GetContext(), trace)
 				}
 
-				req = &types.QueryDenomsRequest{
+				req = &types.QueryDenomTracesRequest{
 					Pagination: &query.PageRequest{
 						Limit:      5,
 						CountTotal: false,
 					},
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.msg, func() {
-			s.SetupTest() // reset
+		tc := tc
+		suite.Run(tc.msg, func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			res, err := s.chainA.GetSimApp().TransferKeeper.Denoms(ctx, req)
+			res, err := suite.chainA.GetSimApp().TransferKeeper.DenomTraces(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expDenoms.Sort(), res.Denoms)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expTraces.Sort(), res.DenomTraces)
 			} else {
-				ibctesting.RequireErrorIsOrContains(s.T(), err, tc.expErr, err.Error())
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryParams() {
-	ctx := s.chainA.GetContext()
+func (suite *KeeperTestSuite) TestQueryParams() {
+	ctx := suite.chainA.GetContext()
 	expParams := types.DefaultParams()
-	res, _ := s.chainA.GetSimApp().TransferKeeper.Params(ctx, &types.QueryParamsRequest{})
-	s.Require().Equal(&expParams, res.Params)
+	res, _ := suite.chainA.GetSimApp().TransferKeeper.Params(ctx, &types.QueryParamsRequest{})
+	suite.Require().Equal(&expParams, res.Params)
 }
 
-func (s *KeeperTestSuite) TestQueryDenomHash() {
-	reqDenom := types.NewDenom("uatom", types.NewHop("transfer", "channelToA"), types.NewHop("transfer", "channelToB"))
+func (suite *KeeperTestSuite) TestQueryDenomHash() {
+	reqTrace := types.DenomTrace{
+		Path:      "transfer/channelToA/transfer/channelToB",
+		BaseDenom: "uatom",
+	}
 
 	var (
 		req     *types.QueryDenomHashRequest
-		expHash = reqDenom.Hash().String()
+		expHash = reqTrace.Hash().String()
 	)
 
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
-		{
-			"success",
-			func() {},
-			nil,
-		},
 		{
 			"invalid trace",
 			func() {
 				req = &types.QueryDenomHashRequest{
-					Trace: "transfer%%/channel-1/transfer/channel-1/uatom",
+					Trace: "transfer/channelToA/transfer/",
 				}
 			},
-			errors.New("invalid trace"),
+			false,
 		},
 		{
 			"not found denom trace",
@@ -204,109 +192,83 @@ func (s *KeeperTestSuite) TestQueryDenomHash() {
 					Trace: "transfer/channelToC/uatom",
 				}
 			},
-			errors.New("denomination not found"),
+			false,
+		},
+		{
+			"success",
+			func() {},
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.msg, func() {
-			s.SetupTest() // reset
+		tc := tc
+		suite.Run(tc.msg, func() {
+			suite.SetupTest() // reset
 
 			req = &types.QueryDenomHashRequest{
-				Trace: reqDenom.Path(),
+				Trace: reqTrace.GetFullDenomPath(),
 			}
-			s.chainA.GetSimApp().TransferKeeper.SetDenom(s.chainA.GetContext(), reqDenom)
+			suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(suite.chainA.GetContext(), reqTrace)
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			res, err := s.chainA.GetSimApp().TransferKeeper.DenomHash(ctx, req)
+			res, err := suite.chainA.GetSimApp().TransferKeeper.DenomHash(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expHash, res.Hash)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expHash, res.Hash)
 			} else {
-				ibctesting.RequireErrorIsOrContains(s.T(), err, tc.expErr, err.Error())
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestEscrowAddress() {
+func (suite *KeeperTestSuite) TestEscrowAddress() {
 	var req *types.QueryEscrowAddressRequest
-	var path *ibctesting.Path
 
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {
 				req = &types.QueryEscrowAddressRequest{
 					PortId:    ibctesting.TransferPort,
-					ChannelId: path.EndpointA.ChannelID,
-				}
-			},
-			nil,
-		},
-		{
-			"failure - channel not found",
-			func() {
-				req = &types.QueryEscrowAddressRequest{
-					PortId:    ibctesting.InvalidID,
 					ChannelId: ibctesting.FirstChannelID,
 				}
 			},
-			errors.New("channel not found"),
-		},
-		{
-			"failure - empty channelID",
-			func() {
-				req = &types.QueryEscrowAddressRequest{
-					PortId:    ibctesting.TransferPort,
-					ChannelId: "",
-				}
-			},
-			errors.New("identifier cannot be blank"),
-		},
-		{
-			"failure - empty portID",
-			func() {
-				req = &types.QueryEscrowAddressRequest{
-					PortId:    "",
-					ChannelId: ibctesting.FirstChannelID,
-				}
-			},
-			errors.New("identifier cannot be blank"),
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
-			path = ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.Setup()
+		tc := tc
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			res, err := s.chainA.GetSimApp().TransferKeeper.EscrowAddress(ctx, req)
+			res, err := suite.chainA.GetSimApp().TransferKeeper.EscrowAddress(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				expected := types.GetEscrowAddress(ibctesting.TransferPort, path.EndpointA.ChannelID).String()
-				s.Require().Equal(expected, res.EscrowAddress)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				expected := types.GetEscrowAddress(ibctesting.TransferPort, ibctesting.FirstChannelID).String()
+				suite.Require().Equal(expected, res.EscrowAddress)
 			} else {
-				ibctesting.RequireErrorIsOrContains(s.T(), err, tc.expErr, err.Error())
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestTotalEscrowForDenom() {
+func (suite *KeeperTestSuite) TestTotalEscrowForDenom() {
 	var (
 		req             *types.QueryTotalEscrowForDenomRequest
 		expEscrowAmount sdkmath.Int
@@ -315,7 +277,7 @@ func (s *KeeperTestSuite) TestTotalEscrowForDenom() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"valid native denom with escrow amount < 2^63",
@@ -325,36 +287,42 @@ func (s *KeeperTestSuite) TestTotalEscrowForDenom() {
 				}
 
 				expEscrowAmount = sdkmath.NewInt(100)
-				s.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(s.chainA.GetContext(), sdk.NewCoin(sdk.DefaultBondDenom, expEscrowAmount))
+				suite.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(suite.chainA.GetContext(), sdk.NewCoin(sdk.DefaultBondDenom, expEscrowAmount))
 			},
-			nil,
+			true,
 		},
 		{
 			"valid ibc denom with escrow amount > 2^63",
 			func() {
-				denom := types.NewDenom(sdk.DefaultBondDenom, types.NewHop("transfer", "channel-0"))
+				denomTrace := types.DenomTrace{
+					Path:      "transfer/channel-0",
+					BaseDenom: sdk.DefaultBondDenom,
+				}
 
-				s.chainA.GetSimApp().TransferKeeper.SetDenom(s.chainA.GetContext(), denom)
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(suite.chainA.GetContext(), denomTrace)
 				expEscrowAmount, ok := sdkmath.NewIntFromString("100000000000000000000")
-				s.Require().True(ok)
-				s.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(s.chainA.GetContext(), sdk.NewCoin(sdk.DefaultBondDenom, expEscrowAmount))
+				suite.Require().True(ok)
+				suite.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(suite.chainA.GetContext(), sdk.NewCoin(sdk.DefaultBondDenom, expEscrowAmount))
 
 				req = &types.QueryTotalEscrowForDenomRequest{
-					Denom: denom.IBCDenom(),
+					Denom: denomTrace.IBCDenom(),
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"valid ibc denom treated as native denom",
 			func() {
-				denom := types.NewDenom(sdk.DefaultBondDenom, types.NewHop("transfer", "channel-0"))
+				denomTrace := types.DenomTrace{
+					Path:      "transfer/channel-0",
+					BaseDenom: sdk.DefaultBondDenom,
+				}
 
 				req = &types.QueryTotalEscrowForDenomRequest{
-					Denom: denom.IBCDenom(),
+					Denom: denomTrace.IBCDenom(),
 				}
 			},
-			nil, // denom trace is not found, thus the denom is considered a native token
+			true, // denom trace is not found, thus the denom is considered a native token
 		},
 		{
 			"invalid ibc denom treated as valid native denom",
@@ -363,7 +331,7 @@ func (s *KeeperTestSuite) TestTotalEscrowForDenom() {
 					Denom: "ibc/123",
 				}
 			},
-			nil, // the ibc denom does not contain a valid hash, thus the denom is considered a native token
+			true, // the ibc denom does not contain a valid hash, thus the denom is considered a native token
 		},
 		{
 			"invalid denom",
@@ -372,26 +340,26 @@ func (s *KeeperTestSuite) TestTotalEscrowForDenom() {
 					Denom: "??𓃠🐾??",
 				}
 			},
-			errors.New("invalid denom"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			expEscrowAmount = sdkmath.ZeroInt()
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			res, err := s.chainA.GetSimApp().TransferKeeper.TotalEscrowForDenom(ctx, req)
+			res, err := suite.chainA.GetSimApp().TransferKeeper.TotalEscrowForDenom(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().Equal(expEscrowAmount, res.Amount.Amount)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().Equal(expEscrowAmount, res.Amount.Amount)
 			} else {
-				ibctesting.RequireErrorIsOrContains(s.T(), err, tc.expErr, err.Error())
-				s.Require().Error(err)
+				suite.Require().Error(err)
 			}
 		})
 	}

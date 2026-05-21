@@ -1,11 +1,13 @@
 package types_test
 
 import (
-	"github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	"fmt"
+
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-func (s *TypesTestSuite) TestNewControllerPortID() {
+func (suite *TypesTestSuite) TestNewControllerPortID() {
 	var (
 		path  *ibctesting.Path
 		owner = TestOwnerAddress
@@ -15,13 +17,13 @@ func (s *TypesTestSuite) TestNewControllerPortID() {
 		name     string
 		malleate func()
 		expValue string
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {},
-			types.ControllerPortPrefix + TestOwnerAddress,
-			nil,
+			fmt.Sprint(types.ControllerPortPrefix, TestOwnerAddress),
+			true,
 		},
 		{
 			"invalid owner address",
@@ -29,28 +31,28 @@ func (s *TypesTestSuite) TestNewControllerPortID() {
 				owner = "    "
 			},
 			"",
-			types.ErrInvalidAccountAddress,
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-			path = ibctesting.NewPath(s.chainA, s.chainB)
-			path.Setup()
+			path = ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
 
 			tc.malleate() // malleate mutates test data
 
 			portID, err := types.NewControllerPortID(owner)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err, tc.name)
-				s.Require().Equal(tc.expValue, portID)
+			if tc.expPass {
+				suite.Require().NoError(err, tc.name)
+				suite.Require().Equal(tc.expValue, portID)
 			} else {
-				s.Require().Error(err, tc.name)
-				s.Require().Empty(portID)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err, tc.name)
+				suite.Require().Empty(portID)
 			}
 		})
 	}

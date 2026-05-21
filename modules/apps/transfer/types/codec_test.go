@@ -1,72 +1,72 @@
 package types_test
 
 import (
-	"errors"
 	"strings"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer"
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 )
 
 // TestMustMarshalProtoJSON tests that the memo field is only emitted (marshalled) if it is populated
-func (s *TypesTestSuite) TestMustMarshalProtoJSON() {
+func (suite *TypesTestSuite) TestMustMarshalProtoJSON() {
 	memo := "memo"
-	packetData := types.NewFungibleTokenPacketData(sdk.DefaultBondDenom, "1", s.chainA.SenderAccount.GetAddress().String(), s.chainB.SenderAccount.GetAddress().String(), memo)
+	packetData := types.NewFungibleTokenPacketData(sdk.DefaultBondDenom, "1", suite.chainA.SenderAccount.GetAddress().String(), suite.chainB.SenderAccount.GetAddress().String(), memo)
 
 	bz := packetData.GetBytes()
 	exists := strings.Contains(string(bz), memo)
-	s.Require().True(exists)
+	suite.Require().True(exists)
 
 	packetData.Memo = ""
 
 	bz = packetData.GetBytes()
 	exists = strings.Contains(string(bz), memo)
-	s.Require().False(exists)
+	suite.Require().False(exists)
 }
 
-func (s *TypesTestSuite) TestCodecTypeRegistration() {
+func (suite *TypesTestSuite) TestCodecTypeRegistration() {
 	testCases := []struct {
 		name    string
 		typeURL string
-		expErr  error
+		expPass bool
 	}{
 		{
 			"success: MsgTransfer",
 			sdk.MsgTypeURL(&types.MsgTransfer{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgUpdateParams",
 			sdk.MsgTypeURL(&types.MsgUpdateParams{}),
-			nil,
+			true,
 		},
 		{
 			"success: TransferAuthorization",
 			sdk.MsgTypeURL(&types.TransferAuthorization{}),
-			nil,
+			true,
 		},
 		{
 			"type not registered on codec",
 			"ibc.invalid.MsgTypeURL",
-			errors.New("unable to resolve type URL"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
+		tc := tc
+
+		suite.Run(tc.name, func() {
 			encodingCfg := moduletestutil.MakeTestEncodingConfig(transfer.AppModuleBasic{})
 			msg, err := encodingCfg.Codec.InterfaceRegistry().Resolve(tc.typeURL)
 
-			if tc.expErr == nil {
-				s.Require().NotNil(msg)
-				s.Require().NoError(err)
+			if tc.expPass {
+				suite.Require().NotNil(msg)
+				suite.Require().NoError(err)
 			} else {
-				s.Require().Nil(msg)
-				ibctesting.RequireErrorIsOrContains(s.T(), err, tc.expErr)
+				suite.Require().Nil(msg)
+				suite.Require().Error(err)
 			}
 		})
 	}

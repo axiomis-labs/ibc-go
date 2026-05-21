@@ -1,32 +1,31 @@
 package solomachine_test
 
 import (
-	"errors"
-
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
-	solomachine "github.com/cosmos/ibc-go/v11/modules/light-clients/06-solomachine"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-func (s *SoloMachineTestSuite) TestConsensusState() {
-	consensusState := s.solomachine.ConsensusState()
+func (suite *SoloMachineTestSuite) TestConsensusState() {
+	consensusState := suite.solomachine.ConsensusState()
 
-	s.Require().Equal(exported.Solomachine, consensusState.ClientType())
-	s.Require().Equal(s.solomachine.Time, consensusState.GetTimestamp())
+	suite.Require().Equal(exported.Solomachine, consensusState.ClientType())
+	suite.Require().Equal(suite.solomachine.Time, consensusState.GetTimestamp())
 }
 
-func (s *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
+func (suite *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
 	// test singlesig and multisig public keys
-	for _, sm := range []*ibctesting.Solomachine{s.solomachine, s.solomachineMulti} {
+	for _, sm := range []*ibctesting.Solomachine{suite.solomachine, suite.solomachineMulti} {
+
 		testCases := []struct {
 			name           string
 			consensusState *solomachine.ConsensusState
-			expErr         error
+			expPass        bool
 		}{
 			{
 				"valid consensus state",
 				sm.ConsensusState(),
-				nil,
+				true,
 			},
 			{
 				"timestamp is zero",
@@ -35,7 +34,7 @@ func (s *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
 					Timestamp:   0,
 					Diversifier: sm.Diversifier,
 				},
-				errors.New("timestamp cannot be 0: invalid consensus state"),
+				false,
 			},
 			{
 				"diversifier is blank",
@@ -44,7 +43,7 @@ func (s *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
 					Timestamp:   sm.Time,
 					Diversifier: " ",
 				},
-				errors.New("diversifier cannot contain only spaces: invalid consensus state"),
+				false,
 			},
 			{
 				"pubkey is nil",
@@ -53,19 +52,20 @@ func (s *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
 					Diversifier: sm.Diversifier,
 					PublicKey:   nil,
 				},
-				errors.New("public key cannot be empty: invalid consensus state"),
+				false,
 			},
 		}
 
 		for _, tc := range testCases {
-			s.Run(tc.name, func() {
+			tc := tc
+
+			suite.Run(tc.name, func() {
 				err := tc.consensusState.ValidateBasic()
 
-				if tc.expErr == nil {
-					s.Require().NoError(err)
+				if tc.expPass {
+					suite.Require().NoError(err)
 				} else {
-					s.Require().Error(err)
-					s.Require().ErrorContains(err, tc.expErr.Error())
+					suite.Require().Error(err)
 				}
 			})
 		}

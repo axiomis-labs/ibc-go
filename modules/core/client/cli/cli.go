@@ -5,11 +5,10 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/client"
 
-	ibcclient "github.com/cosmos/ibc-go/v11/modules/core/02-client"
-	connection "github.com/cosmos/ibc-go/v11/modules/core/03-connection"
-	channel "github.com/cosmos/ibc-go/v11/modules/core/04-channel"
-	channelv2 "github.com/cosmos/ibc-go/v11/modules/core/04-channel/v2"
-	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
+	ibcclient "github.com/cosmos/ibc-go/v8/modules/core/02-client"
+	connection "github.com/cosmos/ibc-go/v8/modules/core/03-connection"
+	channel "github.com/cosmos/ibc-go/v8/modules/core/04-channel"
+	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 // GetTxCmd returns the transaction commands for this module
@@ -24,7 +23,7 @@ func GetTxCmd() *cobra.Command {
 
 	ibcTxCmd.AddCommand(
 		ibcclient.GetTxCmd(),
-		channelv2.GetTxCmd(),
+		channel.GetTxCmd(),
 	)
 
 	return ibcTxCmd
@@ -45,7 +44,6 @@ func GetQueryCmd() *cobra.Command {
 		ibcclient.GetQueryCmd(),
 		connection.GetQueryCmd(),
 		channel.GetQueryCmd(),
-		channelv2.GetQueryCmd(),
 	)
 
 	return ibcQueryCmd

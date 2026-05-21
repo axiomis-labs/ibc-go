@@ -5,8 +5,8 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 var _ exported.ClientMessage = (*Misbehaviour)(nil)
@@ -16,28 +16,33 @@ func (Misbehaviour) ClientType() string {
 	return exported.Solomachine
 }
 
+// Type implements Misbehaviour interface.
+func (Misbehaviour) Type() string {
+	return exported.TypeClientMisbehaviour
+}
+
 // ValidateBasic implements Misbehaviour interface.
-func (m Misbehaviour) ValidateBasic() error {
-	if m.Sequence == 0 {
+func (misbehaviour Misbehaviour) ValidateBasic() error {
+	if misbehaviour.Sequence == 0 {
 		return errorsmod.Wrap(clienttypes.ErrInvalidMisbehaviour, "sequence cannot be 0")
 	}
 
-	if err := m.SignatureOne.ValidateBasic(); err != nil {
+	if err := misbehaviour.SignatureOne.ValidateBasic(); err != nil {
 		return errorsmod.Wrap(err, "signature one failed basic validation")
 	}
 
-	if err := m.SignatureTwo.ValidateBasic(); err != nil {
+	if err := misbehaviour.SignatureTwo.ValidateBasic(); err != nil {
 		return errorsmod.Wrap(err, "signature two failed basic validation")
 	}
 
 	// misbehaviour signatures cannot be identical.
-	if bytes.Equal(m.SignatureOne.Signature, m.SignatureTwo.Signature) {
+	if bytes.Equal(misbehaviour.SignatureOne.Signature, misbehaviour.SignatureTwo.Signature) {
 		return errorsmod.Wrap(clienttypes.ErrInvalidMisbehaviour, "misbehaviour signatures cannot be equal")
 	}
 
 	// message data signed cannot be identical if both paths are the same.
-	if bytes.Equal(m.SignatureOne.Path, m.SignatureTwo.Path) &&
-		bytes.Equal(m.SignatureOne.Data, m.SignatureTwo.Data) {
+	if bytes.Equal(misbehaviour.SignatureOne.Path, misbehaviour.SignatureTwo.Path) &&
+		bytes.Equal(misbehaviour.SignatureOne.Data, misbehaviour.SignatureTwo.Data) {
 		return errorsmod.Wrap(clienttypes.ErrInvalidMisbehaviour, "misbehaviour signature data must be signed over different messages")
 	}
 

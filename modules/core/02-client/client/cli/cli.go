@@ -5,7 +5,7 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/client"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 )
 
 // GetQueryCmd returns the query commands for IBC clients
@@ -20,7 +20,6 @@ func GetQueryCmd() *cobra.Command {
 
 	queryCmd.AddCommand(
 		GetCmdQueryClientStates(),
-		GetCmdQueryCounterpartyInfo(),
 		GetCmdQueryClientState(),
 		GetCmdQueryClientStatus(),
 		GetCmdQueryConsensusStates(),
@@ -29,9 +28,6 @@ func GetQueryCmd() *cobra.Command {
 		GetCmdQueryHeader(),
 		GetCmdSelfConsensusState(),
 		GetCmdClientParams(),
-		GetCmdClientParams(),
-		GetCmdQueryClientCreator(),
-		GetCmdQueryClientConfig(),
 	)
 
 	return queryCmd
@@ -49,13 +45,11 @@ func NewTxCmd() *cobra.Command {
 
 	txCmd.AddCommand(
 		newCreateClientCmd(),
-		newAddCounterpartyCmd(),
 		newUpdateClientCmd(),
+		newSubmitMisbehaviourCmd(), // Deprecated
 		newUpgradeClientCmd(),
 		newSubmitRecoverClientProposalCmd(),
 		newScheduleIBCUpgradeProposalCmd(),
-		newUpdateClientConfigCmd(),
-		newDeleteClientCreatorCmd(),
 	)
 
 	return txCmd

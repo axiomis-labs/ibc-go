@@ -1,7 +1,7 @@
-FROM golang:1.25-alpine AS builder
+FROM golang:1.26.2-alpine3.23 as builder
 ARG IBC_GO_VERSION
 
-RUN set -eux; apk add --no-cache gcc git libusb-dev linux-headers make musl-dev;
+RUN set -eux; apk add --no-cache git libusb-dev linux-headers gcc musl-dev make;
 
 ENV GOPATH=""
 
@@ -11,7 +11,6 @@ RUN test -n "${IBC_GO_VERSION}"
 # Copy relevant files before go mod download. Replace directives to local paths break if local
 # files are not copied before go mod download.
 ADD internal internal
-ADD simapp simapp
 ADD testing testing
 ADD modules modules
 ADD LICENSE LICENSE
@@ -24,12 +23,12 @@ COPY go.sum .
 
 RUN go mod download
 
-RUN make build
+RUN BUILD_TAGS=muslc make build
 
-FROM alpine:3.21
+FROM alpine:3.23
 ARG IBC_GO_VERSION
 
-LABEL "org.cosmos.ibc-go"="${IBC_GO_VERSION}"
+LABEL "org.cosmos.ibc-go" "${IBC_GO_VERSION}"
 
 COPY --from=builder /go/build/simd /bin/simd
 

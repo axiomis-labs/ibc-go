@@ -3,21 +3,13 @@ package types
 import (
 	errorsmod "cosmossdk.io/errors"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 )
 
 // NewTimeout returns a new Timeout instance.
 func NewTimeout(height clienttypes.Height, timestamp uint64) Timeout {
 	return Timeout{
 		Height:    height,
-		Timestamp: timestamp,
-	}
-}
-
-// NewTimeoutWithTimestamp creates a new Timeout with only the timestamp set.
-func NewTimeoutWithTimestamp(timestamp uint64) Timeout {
-	return Timeout{
-		Height:    clienttypes.ZeroHeight(),
 		Timestamp: timestamp,
 	}
 }
@@ -31,11 +23,6 @@ func (t Timeout) IsValid() bool {
 // respective absolute timeout values.
 func (t Timeout) Elapsed(height clienttypes.Height, timestamp uint64) bool {
 	return t.heightElapsed(height) || t.timestampElapsed(timestamp)
-}
-
-// TimestampElapsed returns true if the provided timestamp is past the timeout timestamp.
-func (t Timeout) TimestampElapsed(timestamp uint64) bool {
-	return t.timestampElapsed(timestamp)
 }
 
 // ErrTimeoutElapsed returns a timeout elapsed error indicating which timeout value

@@ -3,7 +3,6 @@ package types
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
@@ -31,7 +30,7 @@ func (rtr *Router) Seal() {
 }
 
 // Sealed returns a boolean signifying if the Router is sealed or not.
-func (rtr *Router) Sealed() bool {
+func (rtr Router) Sealed() bool {
 	return rtr.sealed
 }
 
@@ -58,22 +57,10 @@ func (rtr *Router) HasRoute(module string) bool {
 	return ok
 }
 
-// Route returns a IBCModule for a given module.
-func (rtr *Router) Route(module string) (IBCModule, bool) {
+// GetRoute returns a IBCModule for a given module.
+func (rtr *Router) GetRoute(module string) (IBCModule, bool) {
 	if !rtr.HasRoute(module) {
 		return nil, false
 	}
 	return rtr.routes[module], true
-}
-
-// Keys returns the keys of the routes map.
-func (rtr *Router) Keys() []string {
-	keys := make([]string, 0, len(rtr.routes))
-
-	for k := range rtr.routes {
-		keys = append(keys, k)
-	}
-
-	slices.Sort(keys)
-	return keys
 }

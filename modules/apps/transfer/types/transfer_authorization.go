@@ -12,16 +12,12 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
 )
 
 var _ authz.Authorization = (*TransferAuthorization)(nil)
-
-const (
-	allocationNotFound = -1
-)
 
 // NewTransferAuthorization creates a new TransferAuthorization object.
 func NewTransferAuthorization(allocations ...Allocation) *TransferAuthorization {
@@ -31,72 +27,68 @@ func NewTransferAuthorization(allocations ...Allocation) *TransferAuthorization 
 }
 
 // MsgTypeURL implements Authorization.MsgTypeURL.
-func (*TransferAuthorization) MsgTypeURL() string {
+func (TransferAuthorization) MsgTypeURL() string {
 	return sdk.MsgTypeURL(&MsgTransfer{})
 }
 
 // Accept implements Authorization.Accept.
-func (a *TransferAuthorization) Accept(goCtx context.Context, msg proto.Message) (authz.AcceptResponse, error) {
+func (a TransferAuthorization) Accept(ctx context.Context, msg proto.Message) (authz.AcceptResponse, error) {
 	msgTransfer, ok := msg.(*MsgTransfer)
 	if !ok {
 		return authz.AcceptResponse{}, errorsmod.Wrap(ibcerrors.ErrInvalidType, "type mismatch")
 	}
 
-	index := getAllocationIndex(*msgTransfer, a.Allocations)
-	if index == allocationNotFound {
-		return authz.AcceptResponse{}, errorsmod.Wrap(ibcerrors.ErrNotFound, "requested port and channel allocation does not exist")
-	}
-
-	ctx := sdk.UnwrapSDKContext(goCtx)
-
-	if !isAllowedAddress(ctx, msgTransfer.Receiver, a.Allocations[index].AllowList) {
-		return authz.AcceptResponse{}, errorsmod.Wrap(ibcerrors.ErrInvalidAddress, "not allowed receiver address for transfer")
-	}
-
-	if err := validateMemo(ctx, msgTransfer.Memo, a.Allocations[index].AllowedPacketData); err != nil {
-		return authz.AcceptResponse{}, err
-	}
-
-	// bool flag to see if we have updated any of the allocations
-	allocationModified := false
-
-	// update spend limit the token token in the MsgTransfer
-	// If the spend limit is set to the MaxUint256 sentinel value, do not subtract the amount from the spend limit.
-	// if there is no unlimited spend, then we need to subtract the amount from the spend limit to get the limit left
-	if !a.Allocations[index].SpendLimit.AmountOf(msgTransfer.Token.Denom).Equal(UnboundedSpendLimit()) {
-		limitLeft, isNegative := a.Allocations[index].SpendLimit.SafeSub(msgTransfer.Token)
-		if isNegative {
-			return authz.AcceptResponse{}, errorsmod.Wrapf(ibcerrors.ErrInsufficientFunds, "requested amount of token %s is more than spend limit", msgTransfer.Token.Denom)
+	for index, allocation := range a.Allocations {
+		if !(allocation.SourceChannel == msgTransfer.SourceChannel && allocation.SourcePort == msgTransfer.SourcePort) {
+			continue
 		}
 
-		allocationModified = true
+		if !isAllowedAddress(sdk.UnwrapSDKContext(ctx), msgTransfer.Receiver, allocation.AllowList) {
+			return authz.AcceptResponse{}, errorsmod.Wrap(ibcerrors.ErrInvalidAddress, "not allowed receiver address for transfer")
+		}
 
-		// modify the spend limit with the reduced amount.
-		a.Allocations[index].SpendLimit = limitLeft
+		err := validateMemo(sdk.UnwrapSDKContext(ctx), msgTransfer.Memo, allocation.AllowedPacketData)
+		if err != nil {
+			return authz.AcceptResponse{}, err
+		}
+
+		// If the spend limit is set to the MaxUint256 sentinel value, do not subtract the amount from the spend limit.
+		if allocation.SpendLimit.AmountOf(msgTransfer.Token.Denom).Equal(UnboundedSpendLimit()) {
+			return authz.AcceptResponse{Accept: true, Delete: false, Updated: nil}, nil
+		}
+
+		limitLeft, isNegative := allocation.SpendLimit.SafeSub(msgTransfer.Token)
+		if isNegative {
+			return authz.AcceptResponse{}, errorsmod.Wrapf(ibcerrors.ErrInsufficientFunds, "requested amount is more than spend limit")
+		}
+
+		if limitLeft.IsZero() {
+			a.Allocations = append(a.Allocations[:index], a.Allocations[index+1:]...)
+			if len(a.Allocations) == 0 {
+				return authz.AcceptResponse{Accept: true, Delete: true}, nil
+			}
+			return authz.AcceptResponse{Accept: true, Delete: false, Updated: &TransferAuthorization{
+				Allocations: a.Allocations,
+			}}, nil
+		}
+		a.Allocations[index] = Allocation{
+			SourcePort:        allocation.SourcePort,
+			SourceChannel:     allocation.SourceChannel,
+			SpendLimit:        limitLeft,
+			AllowList:         allocation.AllowList,
+			AllowedPacketData: allocation.AllowedPacketData,
+		}
+
+		return authz.AcceptResponse{Accept: true, Delete: false, Updated: &TransferAuthorization{
+			Allocations: a.Allocations,
+		}}, nil
 	}
 
-	// if the spend limit is zero of the associated allocation then we delete it.
-	// NOTE: SpendLimit is an array of coins, with each one representing the remaining spend limit for an
-	// individual denomination.
-	if a.Allocations[index].SpendLimit.IsZero() {
-		a.Allocations = slices.Delete(a.Allocations, index, index+1)
-	}
-
-	if len(a.Allocations) == 0 {
-		return authz.AcceptResponse{Accept: true, Delete: true}, nil
-	}
-
-	if !allocationModified {
-		return authz.AcceptResponse{Accept: true, Delete: false, Updated: nil}, nil
-	}
-
-	return authz.AcceptResponse{Accept: true, Delete: false, Updated: &TransferAuthorization{
-		Allocations: a.Allocations,
-	}}, nil
+	return authz.AcceptResponse{}, errorsmod.Wrapf(ibcerrors.ErrNotFound, "requested port and channel allocation does not exist")
 }
 
 // ValidateBasic implements Authorization.ValidateBasic.
-func (a *TransferAuthorization) ValidateBasic() error {
+func (a TransferAuthorization) ValidateBasic() error {
 	if len(a.Allocations) == 0 {
 		return errorsmod.Wrap(ErrInvalidAuthorization, "allocations cannot be empty")
 	}
@@ -115,7 +107,7 @@ func (a *TransferAuthorization) ValidateBasic() error {
 		}
 
 		if err := allocation.SpendLimit.Validate(); err != nil {
-			return errorsmod.Wrapf(ibcerrors.ErrInvalidCoins, "invalid spend limit: %s", err.Error())
+			return errorsmod.Wrap(ibcerrors.ErrInvalidCoins, err.Error())
 		}
 
 		if err := host.PortIdentifierValidator(allocation.SourcePort); err != nil {
@@ -127,7 +119,7 @@ func (a *TransferAuthorization) ValidateBasic() error {
 		}
 
 		found := make(map[string]bool, 0)
-		for i := range allocation.AllowList {
+		for i := 0; i < len(allocation.AllowList); i++ {
 			if found[allocation.AllowList[i]] {
 				return errorsmod.Wrapf(ErrInvalidAuthorization, "duplicate entry in allow list %s", allocation.AllowList[i])
 			}
@@ -185,14 +177,4 @@ func validateMemo(ctx sdk.Context, memo string, allowedMemos []string) error {
 	}
 
 	return nil
-}
-
-// getAllocationIndex ranges through a set of allocations, and returns the index of the allocation if found. If not, returns -1.
-func getAllocationIndex(msg MsgTransfer, allocations []Allocation) int {
-	for index, allocation := range allocations {
-		if allocation.SourceChannel == msg.SourceChannel && allocation.SourcePort == msg.SourcePort {
-			return index
-		}
-	}
-	return allocationNotFound
 }

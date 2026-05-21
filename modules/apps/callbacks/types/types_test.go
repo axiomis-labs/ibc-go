@@ -5,26 +5,22 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-// CallbacksTypesTestSuite defines the needed instances and methods to test callbacks
+// CallbacksTestSuite defines the needed instances and methods to test callbacks
 type CallbacksTypesTestSuite struct {
 	suite.Suite
 
 	coord *ibctesting.Coordinator
 
-	chainA, chainB *ibctesting.TestChain
-
-	path *ibctesting.Path
+	chain *ibctesting.TestChain
 }
 
-// SetupTest creates a coordinator with 2 test chains.
-func (s *CallbacksTypesTestSuite) SetupTest() {
-	s.coord = ibctesting.NewCoordinator(s.T(), 2)
-	s.chainA = s.coord.GetChain(ibctesting.GetChainID(1))
-	s.chainB = s.coord.GetChain(ibctesting.GetChainID(2))
-	s.path = ibctesting.NewPath(s.chainA, s.chainB)
+// SetupTest creates a coordinator with 1 test chain.
+func (s *CallbacksTypesTestSuite) SetupSuite() {
+	s.coord = ibctesting.NewCoordinator(s.T(), 1)
+	s.chain = s.coord.GetChain(ibctesting.GetChainID(1))
 }
 
 func TestCallbacksTypesTestSuite(t *testing.T) {

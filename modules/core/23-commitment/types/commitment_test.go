@@ -6,31 +6,32 @@ import (
 	dbm "github.com/cosmos/cosmos-db"
 	testifysuite "github.com/stretchr/testify/suite"
 
-	"cosmossdk.io/log/v2"
-
-	"github.com/cosmos/cosmos-sdk/store/v2/rootmulti"
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+	"cosmossdk.io/log"
+	"cosmossdk.io/store/iavl"
+	"cosmossdk.io/store/metrics"
+	"cosmossdk.io/store/rootmulti"
+	storetypes "cosmossdk.io/store/types"
 )
 
 type MerkleTestSuite struct {
 	testifysuite.Suite
 
-	store    *rootmulti.Store
-	storeKey *storetypes.KVStoreKey
-	kvStore  storetypes.KVStore
+	store     *rootmulti.Store
+	storeKey  *storetypes.KVStoreKey
+	iavlStore *iavl.Store
 }
 
-func (s *MerkleTestSuite) SetupTest() {
+func (suite *MerkleTestSuite) SetupTest() {
 	db := dbm.NewMemDB()
-	s.store = rootmulti.NewStore(db, log.NewNopLogger())
+	suite.store = rootmulti.NewStore(db, log.NewNopLogger(), metrics.NewNoOpMetrics())
 
-	s.storeKey = storetypes.NewKVStoreKey("iavlStoreKey")
+	suite.storeKey = storetypes.NewKVStoreKey("iavlStoreKey")
 
-	s.store.MountStoreWithDB(s.storeKey, storetypes.StoreTypeIAVL, nil)
-	err := s.store.LoadVersion(0)
-	s.Require().NoError(err)
+	suite.store.MountStoreWithDB(suite.storeKey, storetypes.StoreTypeIAVL, nil)
+	err := suite.store.LoadVersion(0)
+	suite.Require().NoError(err)
 
-	s.kvStore = s.store.GetKVStore(s.storeKey)
+	suite.iavlStore = suite.store.GetCommitStore(suite.storeKey).(*iavl.Store)
 }
 
 func TestMerkleTestSuite(t *testing.T) {

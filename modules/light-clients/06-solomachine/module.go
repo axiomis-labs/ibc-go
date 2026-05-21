@@ -24,12 +24,6 @@ var (
 // a no-op.
 type AppModuleBasic struct{}
 
-// IsOnePerModuleType implements the depinject.OnePerModuleType interface.
-func (AppModuleBasic) IsOnePerModuleType() {}
-
-// IsAppModule implements the appmodule.AppModule interface.
-func (AppModuleBasic) IsAppModule() {}
-
 // Name returns the solo machine module name.
 func (AppModuleBasic) Name() string {
 	return ModuleName
@@ -76,12 +70,9 @@ func (AppModuleBasic) GetQueryCmd() *cobra.Command {
 // AppModule is the application module for the Solomachine client module
 type AppModule struct {
 	AppModuleBasic
-	lightClientModule LightClientModule
 }
 
 // NewAppModule creates a new Solomachine client module
-func NewAppModule(lightClientModule LightClientModule) AppModule {
-	return AppModule{
-		lightClientModule: lightClientModule,
-	}
+func NewAppModule() AppModule {
+	return AppModule{}
 }

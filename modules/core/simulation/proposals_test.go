@@ -11,12 +11,12 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/address"
 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
 
-	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	cmtproto "github.com/cometbft/cometbft/api/cometbft/types/v1"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	connectiontypes "github.com/cosmos/ibc-go/v11/modules/core/03-connection/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/simulation"
-	ibctm "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	connectiontypes "github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/simulation"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
 )
 
 func TestProposalMsgs(t *testing.T) {
@@ -29,7 +29,7 @@ func TestProposalMsgs(t *testing.T) {
 
 	// execute ProposalMsgs function
 	weightedProposalMsgs := simulation.ProposalMsgs()
-	require.Len(t, weightedProposalMsgs, 4)
+	require.Equal(t, 4, len(weightedProposalMsgs))
 
 	// tests w0 interface:
 	w0 := weightedProposalMsgs[0]
@@ -41,7 +41,7 @@ func TestProposalMsgs(t *testing.T) {
 	require.True(t, ok)
 
 	require.Equal(t, sdk.AccAddress(address.Module("gov")).String(), msgUpdateParams.Signer)
-	require.Equal(t, []string{"06-solomachine", "07-tendermint"}, msgUpdateParams.Params.AllowedClients)
+	require.EqualValues(t, []string{"06-solomachine", "07-tendermint"}, msgUpdateParams.Params.AllowedClients)
 
 	// tests w1 interface:
 	w1 := weightedProposalMsgs[1]
@@ -53,7 +53,7 @@ func TestProposalMsgs(t *testing.T) {
 	require.True(t, ok)
 
 	require.Equal(t, sdk.AccAddress(address.Module("gov")).String(), msgUpdateParams.Signer)
-	require.Equal(t, uint64(100), msgUpdateConnectionParams.Params.MaxExpectedTimePerBlock)
+	require.EqualValues(t, uint64(100), msgUpdateConnectionParams.Params.MaxExpectedTimePerBlock)
 
 	// tests w2 interface:
 	w2 := weightedProposalMsgs[2]
@@ -65,7 +65,7 @@ func TestProposalMsgs(t *testing.T) {
 	require.True(t, ok)
 
 	require.Equal(t, sdk.AccAddress(address.Module("gov")).String(), msgRecoverClient.Signer)
-	require.Equal(t, "07-tendermint-1", msgRecoverClient.SubstituteClientId)
+	require.EqualValues(t, "07-tendermint-1", msgRecoverClient.SubstituteClientId)
 
 	// tests w3 interface:
 	w3 := weightedProposalMsgs[3]
@@ -79,5 +79,5 @@ func TestProposalMsgs(t *testing.T) {
 	require.Equal(t, sdk.AccAddress(address.Module("gov")).String(), msgIBCSoftwareUpgrade.Signer)
 	clientState, err := clienttypes.UnpackClientState(msgIBCSoftwareUpgrade.UpgradedClientState)
 	require.NoError(t, err)
-	require.Equal(t, time.Hour*24*7*2, clientState.(*ibctm.ClientState).UnbondingPeriod)
+	require.EqualValues(t, time.Hour*24*7*2, clientState.(*ibctm.ClientState).UnbondingPeriod)
 }

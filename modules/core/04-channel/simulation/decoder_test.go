@@ -9,11 +9,10 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/kv"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/04-channel/simulation"
-	"github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	hostv2 "github.com/cosmos/ibc-go/v11/modules/core/24-host/v2"
-	"github.com/cosmos/ibc-go/v11/testing/simapp"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/simulation"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/testing/simapp"
 )
 
 func TestDecodeStore(t *testing.T) {
@@ -37,7 +36,7 @@ func TestDecodeStore(t *testing.T) {
 				Value: cdc.MustMarshal(&channel),
 			},
 			{
-				Key:   hostv2.NextSequenceSendKey(channelID),
+				Key:   host.NextSequenceSendKey(portID, channelID),
 				Value: sdk.Uint64ToBigEndian(1),
 			},
 			{
@@ -76,6 +75,7 @@ func TestDecodeStore(t *testing.T) {
 	}
 
 	for i, tt := range tests {
+		i, tt := i, tt
 		t.Run(tt.name, func(t *testing.T) {
 			res, found := simulation.NewDecodeStore(cdc, kvPairs.Pairs[i], kvPairs.Pairs[i])
 			if i == len(tests)-1 {

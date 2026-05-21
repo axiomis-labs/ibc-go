@@ -7,8 +7,8 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	internalerrors "github.com/cosmos/ibc-go/v11/modules/core/internal/errors"
-	"github.com/cosmos/ibc-go/v11/modules/core/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/keeper"
+	"github.com/cosmos/ibc-go/v8/modules/core/types"
 )
 
 func TestConvertToErrorEvents(t *testing.T) {
@@ -99,7 +99,7 @@ func TestConvertToErrorEvents(t *testing.T) {
 
 			tc.malleate()
 
-			newEvents := internalerrors.ConvertToErrorEvents(events)
+			newEvents := keeper.ConvertToErrorEvents(events)
 			require.Equal(t, expEvents, newEvents)
 		})
 	}

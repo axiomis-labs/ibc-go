@@ -1,16 +1,13 @@
 package types
 
 import (
-	"cmp"
-	"errors"
 	"fmt"
-	"slices"
 	"sort"
 
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 var (
@@ -37,10 +34,7 @@ func (ccs ClientsConsensusStates) Swap(i, j int) { ccs[i], ccs[j] = ccs[j], ccs[
 
 // Sort is a helper function to sort the set of ClientsConsensusStates in place
 func (ccs ClientsConsensusStates) Sort() ClientsConsensusStates {
-	slices.SortFunc(ccs, func(a, b ClientConsensusStates) int {
-		return cmp.Compare(a.ClientId, b.ClientId)
-	})
-
+	sort.Sort(ccs)
 	return ccs
 }
 
@@ -113,7 +107,7 @@ func (gs GenesisState) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
 // failure.
 func (gs GenesisState) Validate() error {
 	// keep track of the max sequence to ensure it is less than
-	// the next sequence used in creating client identifiers.
+	// the next sequence used in creating client identifers.
 	var maxSequence uint64
 
 	if err := gs.Params.Validate(); err != nil {
@@ -121,6 +115,7 @@ func (gs GenesisState) Validate() error {
 	}
 
 	validClients := make(map[string]string)
+
 	for i, client := range gs.Clients {
 		if err := host.ClientIdentifierValidator(client.ClientId); err != nil {
 			return fmt.Errorf("invalid client consensus state identifier %s index %d: %w", client.ClientId, i, err)
@@ -168,7 +163,7 @@ func (gs GenesisState) Validate() error {
 
 		for i, consensusState := range cc.ConsensusStates {
 			if consensusState.Height.IsZero() {
-				return errors.New("consensus state height cannot be zero")
+				return fmt.Errorf("consensus state height cannot be zero")
 			}
 
 			cs, ok := consensusState.ConsensusState.GetCachedValue().(exported.ConsensusState)
@@ -184,6 +179,7 @@ func (gs GenesisState) Validate() error {
 			if clientType != cs.ClientType() {
 				return fmt.Errorf("consensus state client type %s does not equal client state client type %s", cs.ClientType(), clientType)
 			}
+
 		}
 	}
 
@@ -199,6 +195,7 @@ func (gs GenesisState) Validate() error {
 				return fmt.Errorf("invalid client metadata %v clientID %s index %d: %w", gm, clientMetadata.ClientId, i, err)
 			}
 		}
+
 	}
 
 	if maxSequence != 0 && maxSequence >= gs.NextClientSequence {
@@ -229,10 +226,10 @@ func (gm GenesisMetadata) GetValue() []byte {
 // Validate ensures key and value of metadata are not empty
 func (gm GenesisMetadata) Validate() error {
 	if len(gm.Key) == 0 {
-		return errors.New("genesis metadata key cannot be empty")
+		return fmt.Errorf("genesis metadata key cannot be empty")
 	}
 	if len(gm.Value) == 0 {
-		return errors.New("genesis metadata value cannot be empty")
+		return fmt.Errorf("genesis metadata value cannot be empty")
 	}
 	return nil
 }

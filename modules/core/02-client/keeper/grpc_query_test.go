@@ -4,26 +4,19 @@ import (
 	"errors"
 	"fmt"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
-	errorsmod "cosmossdk.io/errors"
-
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
-	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/02-client/keeper"
-	"github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibctm "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
-	"github.com/cosmos/ibc-go/v11/testing/mock"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	"github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
-func (s *KeeperTestSuite) TestQueryClientState() {
+func (suite *KeeperTestSuite) TestQueryClientState() {
 	var (
 		req            *types.QueryClientStateRequest
 		expClientState *codectypes.Any
@@ -32,21 +25,21 @@ func (s *KeeperTestSuite) TestQueryClientState() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"req is nil",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid clientID",
 			func() {
 				req = &types.QueryClientStateRequest{}
 			},
-			status.Error(codes.InvalidArgument, "identifier cannot be blank: invalid identifier"),
+			false,
 		},
 		{
 			"client not found",
@@ -55,56 +48,52 @@ func (s *KeeperTestSuite) TestQueryClientState() {
 					ClientId: testClientID,
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrap(types.ErrClientNotFound, "tendermint-0").Error(),
-			),
+			false,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupClients()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path)
 
 				var err error
 				expClientState, err = types.PackClientState(path.EndpointA.GetClientState())
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
 				req = &types.QueryClientStateRequest{
 					ClientId: path.EndpointA.ClientID,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
+			res, err := suite.chainA.QueryServer.ClientState(ctx, req)
 
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.ClientState(ctx, req)
-
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expClientState, res.ClientState)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expClientState, res.ClientState)
 
 				// ensure UnpackInterfaces is defined
 				cachedValue := res.ClientState.GetCachedValue()
-				s.Require().NotNil(cachedValue)
+				suite.Require().NotNil(cachedValue)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryClientStates() {
+func (suite *KeeperTestSuite) TestQueryClientStates() {
 	var (
 		req             *types.QueryClientStatesRequest
 		expClientStates = types.IdentifiedClientStates{}
@@ -113,40 +102,56 @@ func (s *KeeperTestSuite) TestQueryClientStates() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"req is nil",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"empty pagination",
 			func() {
-				expClientStates = nil
+				localhost := types.NewIdentifiedClientState(exported.LocalhostClientID, suite.chainA.GetClientState(exported.LocalhostClientID))
+				expClientStates = types.IdentifiedClientStates{localhost}
 				req = &types.QueryClientStatesRequest{}
 			},
-			nil,
+			true,
+		},
+		{
+			"success, only localhost",
+			func() {
+				localhost := types.NewIdentifiedClientState(exported.LocalhostClientID, suite.chainA.GetClientState(exported.LocalhostClientID))
+				expClientStates = types.IdentifiedClientStates{localhost}
+				req = &types.QueryClientStatesRequest{
+					Pagination: &query.PageRequest{
+						Limit:      3,
+						CountTotal: true,
+					},
+				}
+			},
+			true,
 		},
 		{
 			"success",
 			func() {
-				path1 := ibctesting.NewPath(s.chainA, s.chainB)
-				path1.SetupClients()
+				path1 := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path1)
 
-				path2 := ibctesting.NewPath(s.chainA, s.chainB)
-				path2.SetupClients()
+				path2 := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path2)
 
 				clientStateA1 := path1.EndpointA.GetClientState()
 				clientStateA2 := path2.EndpointA.GetClientState()
 
+				localhost := types.NewIdentifiedClientState(exported.LocalhostClientID, suite.chainA.GetClientState(exported.LocalhostClientID))
 				idcs := types.NewIdentifiedClientState(path1.EndpointA.ClientID, clientStateA1)
 				idcs2 := types.NewIdentifiedClientState(path2.EndpointA.ClientID, clientStateA2)
 
 				// order is sorted by client id
-				expClientStates = types.IdentifiedClientStates{idcs, idcs2}.Sort()
+				expClientStates = types.IdentifiedClientStates{localhost, idcs, idcs2}.Sort()
 				req = &types.QueryClientStatesRequest{
 					Pagination: &query.PageRequest{
 						Limit:      20,
@@ -154,32 +159,32 @@ func (s *KeeperTestSuite) TestQueryClientStates() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 			tc.malleate()
 
-			ctx := s.chainA.GetContext()
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.ClientStates(ctx, req)
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expClientStates.Sort(), res.ClientStates)
-				s.Require().Equal(len(expClientStates), int(res.Pagination.Total))
+			ctx := suite.chainA.GetContext()
+			res, err := suite.chainA.QueryServer.ClientStates(ctx, req)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expClientStates.Sort(), res.ClientStates)
+				suite.Require().Equal(len(expClientStates), int(res.Pagination.Total))
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryConsensusState() {
+func (suite *KeeperTestSuite) TestQueryConsensusState() {
 	var (
 		req               *types.QueryConsensusStateRequest
 		expConsensusState *codectypes.Any
@@ -188,21 +193,21 @@ func (s *KeeperTestSuite) TestQueryConsensusState() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"req is nil",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid clientID",
 			func() {
 				req = &types.QueryConsensusStateRequest{}
 			},
-			status.Error(codes.InvalidArgument, "identifier cannot be blank: invalid identifier"),
+			false,
 		},
 		{
 			"invalid height",
@@ -214,7 +219,7 @@ func (s *KeeperTestSuite) TestQueryConsensusState() {
 					LatestHeight:   false,
 				}
 			},
-			status.Error(codes.InvalidArgument, "consensus state height cannot be 0"),
+			false,
 		},
 		{
 			"consensus state not found",
@@ -224,41 +229,41 @@ func (s *KeeperTestSuite) TestQueryConsensusState() {
 					LatestHeight: true,
 				}
 			},
-			status.Error(codes.NotFound, "client-id: 07-tendermint-0, height: 0-0: consensus state not found"),
+			false,
 		},
 		{
 			"success latest height",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupClients()
-				cs := path.EndpointA.GetConsensusState(path.EndpointA.GetClientLatestHeight())
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path)
+				cs := path.EndpointA.GetConsensusState(path.EndpointA.GetClientState().GetLatestHeight())
 
 				var err error
 				expConsensusState, err = types.PackConsensusState(cs)
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
 				req = &types.QueryConsensusStateRequest{
 					ClientId:     path.EndpointA.ClientID,
 					LatestHeight: true,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success with height",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupClients()
-				height := path.EndpointA.GetClientLatestHeight()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path)
+				height := path.EndpointA.GetClientState().GetLatestHeight()
 				cs := path.EndpointA.GetConsensusState(height)
 
 				var err error
 				expConsensusState, err = types.PackConsensusState(cs)
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
 				// update client to new height
 				err = path.EndpointA.UpdateClient()
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
 				req = &types.QueryConsensusStateRequest{
 					ClientId:       path.EndpointA.ClientID,
@@ -266,36 +271,36 @@ func (s *KeeperTestSuite) TestQueryConsensusState() {
 					RevisionHeight: height.GetRevisionHeight(),
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.ConsensusState(ctx, req)
+			ctx := suite.chainA.GetContext()
+			res, err := suite.chainA.QueryServer.ConsensusState(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expConsensusState, res.ConsensusState)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expConsensusState, res.ConsensusState)
 
 				// ensure UnpackInterfaces is defined
 				cachedValue := res.ConsensusState.GetCachedValue()
-				s.Require().NotNil(cachedValue)
+				suite.Require().NotNil(cachedValue)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryConsensusStates() {
+func (suite *KeeperTestSuite) TestQueryConsensusStates() {
 	var (
 		req                *types.QueryConsensusStatesRequest
 		expConsensusStates []types.ConsensusStateWithHeight
@@ -304,7 +309,7 @@ func (s *KeeperTestSuite) TestQueryConsensusStates() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success: without pagination",
@@ -313,7 +318,7 @@ func (s *KeeperTestSuite) TestQueryConsensusStates() {
 					ClientId: testClientID,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success, no results",
@@ -326,16 +331,15 @@ func (s *KeeperTestSuite) TestQueryConsensusStates() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupClients()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path)
 
-				height1, ok := path.EndpointA.GetClientLatestHeight().(types.Height)
-				s.Require().True(ok)
+				height1 := path.EndpointA.GetClientState().GetLatestHeight().(types.Height)
 				expConsensusStates = append(
 					expConsensusStates,
 					types.NewConsensusStateWithHeight(
@@ -344,9 +348,9 @@ func (s *KeeperTestSuite) TestQueryConsensusStates() {
 					))
 
 				err := path.EndpointA.UpdateClient()
-				s.Require().NoError(err)
-				height2, ok := path.EndpointA.GetClientLatestHeight().(types.Height)
-				s.Require().True(ok)
+				suite.Require().NoError(err)
+
+				height2 := path.EndpointA.GetClientState().GetLatestHeight().(types.Height)
 				expConsensusStates = append(
 					expConsensusStates,
 					types.NewConsensusStateWithHeight(
@@ -362,46 +366,46 @@ func (s *KeeperTestSuite) TestQueryConsensusStates() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"invalid client identifier",
 			func() {
 				req = &types.QueryConsensusStatesRequest{}
 			},
-			status.Error(codes.InvalidArgument, "identifier cannot be blank: invalid identifier"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.ConsensusStates(ctx, req)
+			ctx := suite.chainA.GetContext()
+			res, err := suite.chainA.QueryServer.ConsensusStates(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Len(res.ConsensusStates, len(expConsensusStates))
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(len(expConsensusStates), len(res.ConsensusStates))
 				for i := range expConsensusStates {
-					s.Require().NotNil(res.ConsensusStates[i])
-					s.Require().Equal(expConsensusStates[i], res.ConsensusStates[i])
+					suite.Require().NotNil(res.ConsensusStates[i])
+					suite.Require().Equal(expConsensusStates[i], res.ConsensusStates[i])
 					// ensure UnpackInterfaces is defined
 					cachedValue := res.ConsensusStates[i].ConsensusState.GetCachedValue()
-					s.Require().NotNil(cachedValue)
+					suite.Require().NotNil(cachedValue)
 				}
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryConsensusStateHeights() {
+func (suite *KeeperTestSuite) TestQueryConsensusStateHeights() {
 	var (
 		req                      *types.QueryConsensusStateHeightsRequest
 		expConsensusStateHeights []types.Height
@@ -410,7 +414,7 @@ func (s *KeeperTestSuite) TestQueryConsensusStateHeights() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success: without pagination",
@@ -419,7 +423,7 @@ func (s *KeeperTestSuite) TestQueryConsensusStateHeights() {
 					ClientId: testClientID,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success: response contains no results",
@@ -432,20 +436,20 @@ func (s *KeeperTestSuite) TestQueryConsensusStateHeights() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success: returns consensus heights",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupClients()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path)
 
-				expConsensusStateHeights = append(expConsensusStateHeights, path.EndpointA.GetClientLatestHeight().(types.Height))
+				expConsensusStateHeights = append(expConsensusStateHeights, path.EndpointA.GetClientState().GetLatestHeight().(types.Height))
 
 				err := path.EndpointA.UpdateClient()
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				expConsensusStateHeights = append(expConsensusStateHeights, path.EndpointA.GetClientLatestHeight().(types.Height))
+				expConsensusStateHeights = append(expConsensusStateHeights, path.EndpointA.GetClientState().GetLatestHeight().(types.Height))
 
 				req = &types.QueryConsensusStateHeightsRequest{
 					ClientId: path.EndpointA.ClientID,
@@ -455,49 +459,49 @@ func (s *KeeperTestSuite) TestQueryConsensusStateHeights() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"invalid client identifier",
 			func() {
 				req = &types.QueryConsensusStateHeightsRequest{}
 			},
-			status.Error(codes.InvalidArgument, "identifier cannot be blank: invalid identifier"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.ConsensusStateHeights(ctx, req)
+			ctx := suite.chainA.GetContext()
+			res, err := suite.chainA.QueryServer.ConsensusStateHeights(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Len(res.ConsensusStateHeights, len(expConsensusStateHeights))
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(len(expConsensusStateHeights), len(res.ConsensusStateHeights))
 				for i := range expConsensusStateHeights {
-					s.Require().NotNil(res.ConsensusStateHeights[i])
-					s.Require().Equal(expConsensusStateHeights[i], res.ConsensusStateHeights[i])
+					suite.Require().NotNil(res.ConsensusStateHeights[i])
+					suite.Require().Equal(expConsensusStateHeights[i], res.ConsensusStateHeights[i])
 				}
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryClientStatus() {
+func (suite *KeeperTestSuite) TestQueryClientStatus() {
 	var req *types.QueryClientStatusRequest
 
 	testCases := []struct {
 		msg       string
 		malleate  func()
-		expErr    error
+		expPass   bool
 		expStatus string
 	}{
 		{
@@ -505,14 +509,14 @@ func (s *KeeperTestSuite) TestQueryClientStatus() {
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"), "",
+			false, "",
 		},
 		{
 			"invalid clientID",
 			func() {
 				req = &types.QueryClientStatusRequest{}
 			},
-			status.Error(codes.InvalidArgument, "identifier cannot be blank: invalid identifier"), "",
+			false, "",
 		},
 		{
 			"client not found",
@@ -521,45 +525,42 @@ func (s *KeeperTestSuite) TestQueryClientStatus() {
 					ClientId: ibctesting.InvalidID,
 				}
 			},
-			nil, exported.Unauthorized.String(),
+			false, "",
 		},
 		{
 			"Active client status",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupClients()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path)
 				req = &types.QueryClientStatusRequest{
 					ClientId: path.EndpointA.ClientID,
 				}
 			},
-			nil, exported.Active.String(),
+			true, exported.Active.String(),
 		},
 		{
 			"Unknown client status",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupClients()
-				clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-				s.Require().True(ok)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path)
+				clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 
 				// increment latest height so no consensus state is stored
-				clientState.LatestHeight, ok = clientState.LatestHeight.Increment().(types.Height)
-				s.Require().True(ok)
+				clientState.LatestHeight = clientState.LatestHeight.Increment().(types.Height)
 				path.EndpointA.SetClientState(clientState)
 
 				req = &types.QueryClientStatusRequest{
 					ClientId: path.EndpointA.ClientID,
 				}
 			},
-			nil, exported.Expired.String(),
+			true, exported.Expired.String(),
 		},
 		{
 			"Frozen client status",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupClients()
-				clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-				s.Require().True(ok)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupClients(path)
+				clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 
 				clientState.FrozenHeight = types.NewHeight(0, 1)
 				path.EndpointA.SetClientState(clientState)
@@ -568,141 +569,32 @@ func (s *KeeperTestSuite) TestQueryClientStatus() {
 					ClientId: path.EndpointA.ClientID,
 				}
 			},
-			nil, exported.Frozen.String(),
+			true, exported.Frozen.String(),
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.ClientStatus(ctx, req)
+			ctx := suite.chainA.GetContext()
+			res, err := suite.chainA.QueryServer.ClientStatus(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(tc.expStatus, res.Status)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(tc.expStatus, res.Status)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryUpgradedClientState() {
-	var (
-		req            *types.QueryUpgradedClientStateRequest
-		path           *ibctesting.Path
-		expClientState *ibctm.ClientState
-	)
-
-	upgradePlan := upgradetypes.Plan{
-		Name:   "upgrade IBC clients",
-		Height: 1000,
-	}
-
-	testCases := []struct {
-		msg      string
-		malleate func()
-		expError error
-	}{
-		{
-			"success",
-			func() {
-				validAuthority := s.chainA.App.GetIBCKeeper().GetAuthority()
-
-				// update trusting period
-				clientState := path.EndpointA.GetClientState()
-				clientState.(*ibctm.ClientState).TrustingPeriod += 100
-
-				msg, err := types.NewMsgIBCSoftwareUpgrade(
-					validAuthority,
-					upgradePlan,
-					clientState,
-				)
-				s.Require().NoError(err)
-
-				resp, err := s.chainA.App.GetIBCKeeper().IBCSoftwareUpgrade(s.chainA.GetContext(), msg)
-				s.Require().NoError(err)
-				s.Require().NotNil(resp)
-
-				var ok bool
-				expClientState, ok = clientState.(*ibctm.ClientState)
-				s.Require().True(ok)
-			},
-			nil,
-		},
-		{
-			"req is nil",
-			func() {
-				req = nil
-			},
-			status.Error(codes.InvalidArgument, "empty request"),
-		},
-		{
-			"no plan",
-			func() {
-				req = &types.QueryUpgradedClientStateRequest{}
-			},
-			status.Error(codes.NotFound, "upgrade plan not found"),
-		},
-		{
-			"no upgraded client set in store",
-			func() {
-				err := s.chainA.GetSimApp().UpgradeKeeper.ScheduleUpgrade(s.chainA.GetContext(), upgradePlan)
-				s.Require().NoError(err)
-			},
-			status.Error(codes.NotFound, "upgraded client not found"),
-		},
-		{
-			"invalid upgraded client state",
-			func() {
-				err := s.chainA.GetSimApp().UpgradeKeeper.ScheduleUpgrade(s.chainA.GetContext(), upgradePlan)
-				s.Require().NoError(err)
-
-				bz := []byte{1, 2, 3}
-				err = s.chainA.GetSimApp().UpgradeKeeper.SetUpgradedClient(s.chainA.GetContext(), upgradePlan.Height, bz)
-				s.Require().NoError(err)
-			},
-			status.Error(codes.Internal, "proto: Any: illegal tag 0 (wire type 1)"),
-		},
-	}
-
-	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
-
-			path = ibctesting.NewPath(s.chainA, s.chainB)
-			path.SetupClients()
-
-			req = &types.QueryUpgradedClientStateRequest{}
-
-			tc.malleate()
-
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.UpgradedClientState(s.chainA.GetContext(), req)
-
-			if tc.expError == nil {
-				s.Require().NoError(err)
-
-				upgradedClientState, err := types.UnpackClientState(res.UpgradedClientState)
-				s.Require().NoError(err)
-				upgradedClientStateCmt, ok := upgradedClientState.(*ibctm.ClientState)
-				s.Require().True(ok)
-
-				s.Require().Equal(expClientState.ZeroCustomFields(), upgradedClientStateCmt)
-			} else {
-				s.Require().ErrorIs(err, tc.expError)
-			}
-		})
-	}
-}
-
-func (s *KeeperTestSuite) TestQueryUpgradedConsensusStates() {
+func (suite *KeeperTestSuite) TestQueryUpgradedConsensusStates() {
 	var (
 		req               *types.QueryUpgradedConsensusStateRequest
 		expConsensusState *codectypes.Any
@@ -712,146 +604,66 @@ func (s *KeeperTestSuite) TestQueryUpgradedConsensusStates() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"req is nil",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"no plan",
 			func() {
 				req = &types.QueryUpgradedConsensusStateRequest{}
 			},
-			status.Error(codes.NotFound, "upgraded consensus state not found, height 2"),
+			false,
 		},
 		{
 			"valid consensus state",
 			func() {
 				req = &types.QueryUpgradedConsensusStateRequest{}
-
-				ctx := s.chainA.GetContext()
-				lastHeight := types.NewHeight(0, uint64(ctx.BlockHeight()))
+				lastHeight := types.NewHeight(0, uint64(suite.ctx.BlockHeight()))
 				height = int64(lastHeight.GetRevisionHeight())
-				ctx = ctx.WithBlockHeight(height)
+				suite.ctx = suite.ctx.WithBlockHeight(height)
 
-				expConsensusState = types.MustPackConsensusState(s.consensusState)
-				bz := types.MustMarshalConsensusState(s.cdc, s.consensusState)
-				err := s.chainA.GetSimApp().GetIBCKeeper().ClientKeeper.SetUpgradedConsensusState(ctx, height, bz)
-				s.Require().NoError(err)
+				expConsensusState = types.MustPackConsensusState(suite.consensusState)
+				bz := types.MustMarshalConsensusState(suite.cdc, suite.consensusState)
+				err := suite.keeper.SetUpgradedConsensusState(suite.ctx, height, bz)
+				suite.Require().NoError(err)
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
 
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.UpgradedConsensusState(s.chainA.GetContext(), req)
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().True(expConsensusState.Equal(res.UpgradedConsensusState))
+			res, err := suite.keeper.UpgradedConsensusState(suite.ctx, req)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().True(expConsensusState.Equal(res.UpgradedConsensusState))
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryCreator() {
-	var (
-		req    *types.QueryClientCreatorRequest
-		expRes *types.QueryClientCreatorResponse
-		path   *ibctesting.Path
-	)
-
-	testCases := []struct {
-		name     string
-		malleate func()
-		expError error
-	}{
-		{
-			"req is nil",
-			func() {
-				req = nil
-			},
-			status.Error(codes.InvalidArgument, "empty request"),
-		},
-		{
-			"invalid clientID",
-			func() {
-				req = &types.QueryClientCreatorRequest{}
-			},
-			status.Error(codes.InvalidArgument, "identifier cannot be blank: invalid identifier"),
-		},
-		{
-			"client not found",
-			func() {
-				req = &types.QueryClientCreatorRequest{
-					ClientId: ibctesting.FirstClientID,
-				}
-				expRes = &types.QueryClientCreatorResponse{
-					Creator: "",
-				}
-			},
-			nil,
-		},
-		{
-			"success",
-			func() {
-				path.SetupClients()
-				req = &types.QueryClientCreatorRequest{
-					ClientId: path.EndpointA.ClientID,
-				}
-				expRes = &types.QueryClientCreatorResponse{
-					Creator: s.chainA.SenderAccount.GetAddress().String(),
-				}
-			},
-			nil,
-		},
-	}
-
-	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.name), func() {
-			s.SetupTest() // reset
-			path = ibctesting.NewPath(s.chainA, s.chainB)
-
-			tc.malleate()
-			ctx := s.chainA.GetContext()
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.ClientCreator(ctx, req)
-
-			if tc.expError == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expRes, res)
-			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expError)
-			}
-		})
-	}
-}
-
-func (s *KeeperTestSuite) TestQueryClientParams() {
-	ctx := s.chainA.GetContext()
+func (suite *KeeperTestSuite) TestQueryClientParams() {
+	ctx := suite.chainA.GetContext()
 	expParams := types.DefaultParams()
-	queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-	res, _ := queryServer.ClientParams(ctx, &types.QueryClientParamsRequest{})
-	s.Require().Equal(&expParams, res.Params)
+	res, _ := suite.chainA.QueryServer.ClientParams(ctx, &types.QueryClientParamsRequest{})
+	suite.Require().Equal(&expParams, res.Params)
 }
 
-func (s *KeeperTestSuite) TestQueryVerifyMembershipProof() {
-	const wasmClientID = "08-wasm-0"
-
+func (suite *KeeperTestSuite) TestQueryVerifyMembershipProof() {
 	var (
 		path *ibctesting.Path
 		req  *types.QueryVerifyMembershipRequest
@@ -866,14 +678,14 @@ func (s *KeeperTestSuite) TestQueryVerifyMembershipProof() {
 			"success",
 			func() {
 				channel := path.EndpointB.GetChannel()
-				bz, err := s.chainB.Codec.Marshal(&channel)
-				s.Require().NoError(err)
+				bz, err := suite.chainB.Codec.Marshal(&channel)
+				suite.Require().NoError(err)
 
 				channelProof, proofHeight := path.EndpointB.QueryProof(host.ChannelKey(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID))
 
-				merklePath := commitmenttypes.NewMerklePath(host.ChannelKey(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID))
-				merklePath, err = commitmenttypes.ApplyPrefix(s.chainB.GetPrefix(), merklePath)
-				s.Require().NoError(err)
+				merklePath := commitmenttypes.NewMerklePath(host.ChannelPath(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID))
+				merklePath, err = commitmenttypes.ApplyPrefix(suite.chainB.GetPrefix(), merklePath)
+				suite.Require().NoError(err)
 
 				req = &types.QueryVerifyMembershipRequest{
 					ClientId:    path.EndpointA.ClientID,
@@ -958,67 +770,68 @@ func (s *KeeperTestSuite) TestQueryVerifyMembershipProof() {
 					ClientId:    ibctesting.FirstClientID,
 					Proof:       []byte{0x01},
 					ProofHeight: types.NewHeight(1, 100),
-					MerklePath:  commitmenttypes.NewMerklePath([]byte("/ibc"), host.ChannelKey(mock.PortID, ibctesting.FirstChannelID)),
+					MerklePath:  commitmenttypes.NewMerklePath("/ibc", host.ChannelPath(mock.PortID, ibctesting.FirstChannelID)),
 				}
 			},
 			errors.New("empty value"),
 		},
 		{
-			"light client module not found",
+			"client not found",
 			func() {
 				req = &types.QueryVerifyMembershipRequest{
-					ClientId:    wasmClientID, // use a client type that is not registered
+					ClientId:    types.FormatClientIdentifier(exported.Tendermint, 100), // use a sequence which hasn't been created yet
 					Proof:       []byte{0x01},
 					ProofHeight: types.NewHeight(1, 100),
-					MerklePath:  commitmenttypes.NewMerklePath([]byte("/ibc"), host.ChannelKey(mock.PortID, ibctesting.FirstChannelID)),
+					MerklePath:  commitmenttypes.NewMerklePath("/ibc", host.ChannelPath(mock.PortID, ibctesting.FirstChannelID)),
 					Value:       []byte{0x01},
 				}
 			},
-			errors.New(wasmClientID),
+			types.ErrClientNotFound,
 		},
 		{
-			"client type not allowed",
+			"client not active",
 			func() {
 				params := types.NewParams("") // disable all clients
-				s.chainA.GetSimApp().GetIBCKeeper().ClientKeeper.SetParams(s.chainA.GetContext(), params)
+				suite.chainA.GetSimApp().GetIBCKeeper().ClientKeeper.SetParams(suite.chainA.GetContext(), params)
 
 				req = &types.QueryVerifyMembershipRequest{
 					ClientId:    path.EndpointA.ClientID,
 					Proof:       []byte{0x01},
 					ProofHeight: types.NewHeight(1, 100),
-					MerklePath:  commitmenttypes.NewMerklePath([]byte("/ibc"), host.ChannelKey(mock.PortID, ibctesting.FirstChannelID)),
+					MerklePath:  commitmenttypes.NewMerklePath("/ibc", host.ChannelPath(mock.PortID, ibctesting.FirstChannelID)),
 					Value:       []byte{0x01},
 				}
 			},
-			types.ErrInvalidClientType,
+			types.ErrClientNotActive,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-			path = ibctesting.NewPath(s.chainA, s.chainB)
-			path.Setup()
+			path = ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
 
 			tc.malleate()
 
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 			initialGas := ctx.GasMeter().GasConsumed()
-			queryServer := keeper.NewQueryServer(s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-			res, err := queryServer.VerifyMembership(ctx, req)
+			res, err := suite.chainA.QueryServer.VerifyMembership(ctx, req)
 
-			if tc.expError == nil {
-				s.Require().NoError(err)
-				s.Require().True(res.Success, "failed to verify membership proof")
+			expPass := tc.expError == nil
+			if expPass {
+				suite.Require().NoError(err)
+				suite.Require().True(res.Success, "failed to verify membership proof")
 
 				gasConsumed := ctx.GasMeter().GasConsumed()
-				s.Require().Greater(gasConsumed, initialGas, "gas consumed should be greater than initial gas")
+				suite.Require().Greater(gasConsumed, initialGas, "gas consumed should be greater than initial gas")
 			} else {
-				s.Require().ErrorContains(err, tc.expError.Error())
+				suite.Require().ErrorContains(err, tc.expError.Error())
 
 				gasConsumed := ctx.GasMeter().GasConsumed()
-				s.Require().GreaterOrEqual(gasConsumed, initialGas, "gas consumed should be greater than or equal to initial gas")
+				suite.Require().GreaterOrEqual(gasConsumed, initialGas, "gas consumed should be greater than or equal to initial gas")
 			}
 		})
 	}

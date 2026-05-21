@@ -1,28 +1,22 @@
 package keeper_test
 
 import (
-	"errors"
 	"fmt"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
-	errorsmod "cosmossdk.io/errors"
 
 	"github.com/cosmos/cosmos-sdk/types/query"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	connectiontypes "github.com/cosmos/ibc-go/v11/modules/core/03-connection/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/04-channel/keeper"
-	"github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	connectiontypes "github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	"github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 const doesnotexist = "doesnotexist"
 
-func (s *KeeperTestSuite) TestQueryChannel() {
+func (suite *KeeperTestSuite) TestQueryChannel() {
 	var (
 		req        *types.QueryChannelRequest
 		expChannel types.Channel
@@ -31,14 +25,14 @@ func (s *KeeperTestSuite) TestQueryChannel() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -48,10 +42,7 @@ func (s *KeeperTestSuite) TestQueryChannel() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -61,10 +52,7 @@ func (s *KeeperTestSuite) TestQueryChannel() {
 					ChannelId: "",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"channel not found",
@@ -74,21 +62,18 @@ func (s *KeeperTestSuite) TestQueryChannel() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port-id: test-port-id, channel-id test-channel-id").Error(),
-			),
+			false,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupConnections()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupConnections(path)
 				path.SetChannelOrdered()
 
 				// init channel
 				err := path.EndpointA.ChanOpenInit()
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
 				expChannel = path.EndpointA.GetChannel()
 
@@ -97,33 +82,33 @@ func (s *KeeperTestSuite) TestQueryChannel() {
 					ChannelId: path.EndpointA.ChannelID,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.Channel(ctx, req)
+			res, err := suite.chainA.QueryServer.Channel(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(&expChannel, res.Channel)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(&expChannel, res.Channel)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryChannels() {
+func (suite *KeeperTestSuite) TestQueryChannels() {
 	var (
 		req         *types.QueryChannelsRequest
 		expChannels = []*types.IdentifiedChannel(nil)
@@ -132,27 +117,27 @@ func (s *KeeperTestSuite) TestQueryChannels() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"empty pagination",
 			func() {
 				req = &types.QueryChannelsRequest{}
 			},
-			nil,
+			true,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 				// channel0 on first connection on chainA
 				counterparty0 := types.Counterparty{
 					PortId:    path.EndpointB.ChannelConfig.PortID,
@@ -160,14 +145,14 @@ func (s *KeeperTestSuite) TestQueryChannels() {
 				}
 
 				// path1 creates a second channel on first connection on chainA
-				path1 := ibctesting.NewPath(s.chainA, s.chainB)
+				path1 := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path1.SetChannelOrdered()
 				path1.EndpointA.ClientID = path.EndpointA.ClientID
 				path1.EndpointB.ClientID = path.EndpointB.ClientID
 				path1.EndpointA.ConnectionID = path.EndpointA.ConnectionID
 				path1.EndpointB.ConnectionID = path.EndpointB.ConnectionID
 
-				s.coordinator.CreateMockChannels(path1)
+				suite.coordinator.CreateMockChannels(path1)
 				counterparty1 := types.Counterparty{
 					PortId:    path1.EndpointB.ChannelConfig.PortID,
 					ChannelId: path1.EndpointB.ChannelID,
@@ -195,34 +180,34 @@ func (s *KeeperTestSuite) TestQueryChannels() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.Channels(ctx, req)
+			res, err := suite.chainA.QueryServer.Channels(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(len(expChannels), int(res.Pagination.Total))
-				s.Require().ElementsMatch(expChannels, res.Channels) // order of channels is not guaranteed, due to lexicographical ordering
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expChannels, res.Channels)
+				suite.Require().Equal(len(expChannels), int(res.Pagination.Total))
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryConnectionChannels() {
+func (suite *KeeperTestSuite) TestQueryConnectionChannels() {
 	var (
 		req         *types.QueryConnectionChannelsRequest
 		expChannels = []*types.IdentifiedChannel{}
@@ -231,14 +216,14 @@ func (s *KeeperTestSuite) TestQueryConnectionChannels() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid connection ID",
@@ -247,16 +232,13 @@ func (s *KeeperTestSuite) TestQueryConnectionChannels() {
 					Connection: "",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 				// channel0 on first connection on chainA
 				counterparty0 := types.Counterparty{
 					PortId:    path.EndpointB.ChannelConfig.PortID,
@@ -264,14 +246,14 @@ func (s *KeeperTestSuite) TestQueryConnectionChannels() {
 				}
 
 				// path1 creates a second channel on first connection on chainA
-				path1 := ibctesting.NewPath(s.chainA, s.chainB)
+				path1 := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path1.SetChannelOrdered()
 				path1.EndpointA.ClientID = path.EndpointA.ClientID
 				path1.EndpointB.ClientID = path.EndpointB.ClientID
 				path1.EndpointA.ConnectionID = path.EndpointA.ConnectionID
 				path1.EndpointB.ConnectionID = path.EndpointB.ConnectionID
 
-				s.coordinator.CreateMockChannels(path1)
+				suite.coordinator.CreateMockChannels(path1)
 				counterparty1 := types.Counterparty{
 					PortId:    path1.EndpointB.ChannelConfig.PortID,
 					ChannelId: path1.EndpointB.ChannelID,
@@ -300,13 +282,13 @@ func (s *KeeperTestSuite) TestQueryConnectionChannels() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success, empty response",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 				expChannels = []*types.IdentifiedChannel(nil)
 				req = &types.QueryConnectionChannelsRequest{
 					Connection: "externalConnID",
@@ -317,33 +299,33 @@ func (s *KeeperTestSuite) TestQueryConnectionChannels() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.ConnectionChannels(ctx, req)
+			res, err := suite.chainA.QueryServer.ConnectionChannels(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expChannels, res.Channels)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expChannels, res.Channels)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryChannelClientState() {
+func (suite *KeeperTestSuite) TestQueryChannelClientState() {
 	var (
 		req                      *types.QueryChannelClientStateRequest
 		expIdentifiedClientState clienttypes.IdentifiedClientState
@@ -352,14 +334,14 @@ func (s *KeeperTestSuite) TestQueryChannelClientState() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -369,10 +351,7 @@ func (s *KeeperTestSuite) TestQueryChannelClientState() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -382,10 +361,7 @@ func (s *KeeperTestSuite) TestQueryChannelClientState() {
 					ChannelId: "",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"channel not found",
@@ -395,63 +371,54 @@ func (s *KeeperTestSuite) TestQueryChannelClientState() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port-id: test-port-id, channel-id: test-channel-id").Error(),
-			),
+			false,
 		},
 		{
 			"connection not found",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				channel := path.EndpointA.GetChannel()
 				// update channel to reference a connection that does not exist
 				channel.ConnectionHops[0] = doesnotexist
 
 				// set connection hops to wrong connection ID
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetChannel(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, channel)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetChannel(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, channel)
 
 				req = &types.QueryChannelClientStateRequest{
 					PortId:    path.EndpointA.ChannelConfig.PortID,
 					ChannelId: path.EndpointA.ChannelID,
 				}
-			}, status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(connectiontypes.ErrConnectionNotFound, "connection-id: doesnotexist").Error(),
-			),
+			}, false,
 		},
 		{
 			"client state for channel's connection not found",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				// set connection to empty so clientID is empty
-				s.chainA.App.GetIBCKeeper().ConnectionKeeper.SetConnection(s.chainA.GetContext(), path.EndpointA.ConnectionID, connectiontypes.ConnectionEnd{})
+				suite.chainA.App.GetIBCKeeper().ConnectionKeeper.SetConnection(suite.chainA.GetContext(), path.EndpointA.ConnectionID, connectiontypes.ConnectionEnd{})
 
 				req = &types.QueryChannelClientStateRequest{
 					PortId:    path.EndpointA.ChannelConfig.PortID,
 					ChannelId: path.EndpointA.ChannelID,
 				}
-			}, status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(clienttypes.ErrClientNotFound, "client-id: ").Error(),
-			),
+			}, false,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupConnections()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupConnections(path)
 				path.SetChannelOrdered()
 
 				// init channel
 				err := path.EndpointA.ChanOpenInit()
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				expClientState := s.chainA.GetClientState(path.EndpointA.ClientID)
+				expClientState := suite.chainA.GetClientState(path.EndpointA.ClientID)
 				expIdentifiedClientState = clienttypes.NewIdentifiedClientState(path.EndpointA.ClientID, expClientState)
 
 				req = &types.QueryChannelClientStateRequest{
@@ -459,37 +426,37 @@ func (s *KeeperTestSuite) TestQueryChannelClientState() {
 					ChannelId: path.EndpointA.ChannelID,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.ChannelClientState(ctx, req)
+			res, err := suite.chainA.QueryServer.ChannelClientState(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(&expIdentifiedClientState, res.IdentifiedClientState)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(&expIdentifiedClientState, res.IdentifiedClientState)
 
 				// ensure UnpackInterfaces is defined
 				cachedValue := res.IdentifiedClientState.ClientState.GetCachedValue()
-				s.Require().NotNil(cachedValue)
+				suite.Require().NotNil(cachedValue)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryChannelConsensusState() {
+func (suite *KeeperTestSuite) TestQueryChannelConsensusState() {
 	var (
 		req               *types.QueryChannelConsensusStateRequest
 		expConsensusState exported.ConsensusState
@@ -499,14 +466,14 @@ func (s *KeeperTestSuite) TestQueryChannelConsensusState() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -518,10 +485,7 @@ func (s *KeeperTestSuite) TestQueryChannelConsensusState() {
 					RevisionHeight: 1,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -533,10 +497,7 @@ func (s *KeeperTestSuite) TestQueryChannelConsensusState() {
 					RevisionHeight: 1,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"channel not found",
@@ -548,23 +509,20 @@ func (s *KeeperTestSuite) TestQueryChannelConsensusState() {
 					RevisionHeight: 1,
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port-id: test-port-id, channel-id test-channel-id").Error(),
-			),
+			false,
 		},
 		{
 			"connection not found",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				channel := path.EndpointA.GetChannel()
 				// update channel to reference a connection that does not exist
 				channel.ConnectionHops[0] = doesnotexist
 
 				// set connection hops to wrong connection ID
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetChannel(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, channel)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetChannel(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, channel)
 
 				req = &types.QueryChannelConsensusStateRequest{
 					PortId:         path.EndpointA.ChannelConfig.PortID,
@@ -572,84 +530,79 @@ func (s *KeeperTestSuite) TestQueryChannelConsensusState() {
 					RevisionNumber: 0,
 					RevisionHeight: 1,
 				}
-			}, status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(connectiontypes.ErrConnectionNotFound, "connection-id: doesnotexist").Error(),
-			),
+			}, false,
 		},
 		{
 			"consensus state for channel's connection not found",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				req = &types.QueryChannelConsensusStateRequest{
 					PortId:         path.EndpointA.ChannelConfig.PortID,
 					ChannelId:      path.EndpointA.ChannelID,
 					RevisionNumber: 0,
-					RevisionHeight: uint64(s.chainA.GetContext().BlockHeight()), // use current height
+					RevisionHeight: uint64(suite.chainA.GetContext().BlockHeight()), // use current height
 				}
-			}, status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(clienttypes.ErrConsensusStateNotFound, "client-id: 07-tendermint-0").Error(),
-			),
+			}, false,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.SetupConnections()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.SetupConnections(path)
 				path.SetChannelOrdered()
 
 				// init channel
 				err := path.EndpointA.ChanOpenInit()
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				expConsensusState, _ = s.chainA.GetConsensusState(path.EndpointA.ClientID, path.EndpointA.GetClientLatestHeight())
-				s.Require().NotNil(expConsensusState)
+				clientState := suite.chainA.GetClientState(path.EndpointA.ClientID)
+				expConsensusState, _ = suite.chainA.GetConsensusState(path.EndpointA.ClientID, clientState.GetLatestHeight())
+				suite.Require().NotNil(expConsensusState)
 				expClientID = path.EndpointA.ClientID
 
 				req = &types.QueryChannelConsensusStateRequest{
 					PortId:         path.EndpointA.ChannelConfig.PortID,
 					ChannelId:      path.EndpointA.ChannelID,
-					RevisionNumber: path.EndpointA.GetClientLatestHeight().GetRevisionNumber(),
-					RevisionHeight: path.EndpointA.GetClientLatestHeight().GetRevisionHeight(),
+					RevisionNumber: clientState.GetLatestHeight().GetRevisionNumber(),
+					RevisionHeight: clientState.GetLatestHeight().GetRevisionHeight(),
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.ChannelConsensusState(ctx, req)
+			res, err := suite.chainA.QueryServer.ChannelConsensusState(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
 				consensusState, err := clienttypes.UnpackConsensusState(res.ConsensusState)
-				s.Require().NoError(err)
-				s.Require().Equal(expConsensusState, consensusState)
-				s.Require().Equal(expClientID, res.ClientId)
+				suite.Require().NoError(err)
+				suite.Require().Equal(expConsensusState, consensusState)
+				suite.Require().Equal(expClientID, res.ClientId)
 
 				// ensure UnpackInterfaces is defined
 				cachedValue := res.ConsensusState.GetCachedValue()
-				s.Require().NotNil(cachedValue)
+				suite.Require().NotNil(cachedValue)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryPacketCommitment() {
+func (suite *KeeperTestSuite) TestQueryPacketCommitment() {
 	var (
 		req           *types.QueryPacketCommitmentRequest
 		expCommitment []byte
@@ -658,14 +611,14 @@ func (s *KeeperTestSuite) TestQueryPacketCommitment() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -676,10 +629,7 @@ func (s *KeeperTestSuite) TestQueryPacketCommitment() {
 					Sequence:  0,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -690,10 +640,7 @@ func (s *KeeperTestSuite) TestQueryPacketCommitment() {
 					Sequence:  0,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid sequence",
@@ -704,10 +651,7 @@ func (s *KeeperTestSuite) TestQueryPacketCommitment() {
 					Sequence:  0,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errors.New("packet sequence cannot be 0").Error(),
-			),
+			false,
 		},
 		{
 			"channel not found",
@@ -718,49 +662,15 @@ func (s *KeeperTestSuite) TestQueryPacketCommitment() {
 					Sequence:  1,
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port ID (test-port-id) channel ID (test-channel-id)").Error(),
-			),
-		},
-		{
-			"commitment not found",
-			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
-				expCommitment = []byte("hash")
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketCommitment(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1, expCommitment)
-				req = &types.QueryPacketCommitmentRequest{
-					PortId:    path.EndpointA.ChannelConfig.PortID,
-					ChannelId: path.EndpointA.ChannelID,
-					Sequence:  2,
-				}
-			},
-			status.Error(
-				codes.NotFound,
-				errors.New("packet commitment hash not found").Error(),
-			),
-		},
-		{
-			"invalid ID",
-			func() {
-				req = &types.QueryPacketCommitmentRequest{
-					PortId:    "",
-					ChannelId: "test-channel-id",
-				}
-			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 				expCommitment = []byte("hash")
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketCommitment(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1, expCommitment)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketCommitment(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1, expCommitment)
 
 				req = &types.QueryPacketCommitmentRequest{
 					PortId:    path.EndpointA.ChannelConfig.PortID,
@@ -768,33 +678,33 @@ func (s *KeeperTestSuite) TestQueryPacketCommitment() {
 					Sequence:  1,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.PacketCommitment(ctx, req)
+			res, err := suite.chainA.QueryServer.PacketCommitment(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expCommitment, res.Commitment)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expCommitment, res.Commitment)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryPacketCommitments() {
+func (suite *KeeperTestSuite) TestQueryPacketCommitments() {
 	var (
 		req            *types.QueryPacketCommitmentsRequest
 		expCommitments = []*types.PacketState{}
@@ -803,14 +713,14 @@ func (s *KeeperTestSuite) TestQueryPacketCommitments() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid ID",
@@ -820,35 +730,36 @@ func (s *KeeperTestSuite) TestQueryPacketCommitments() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
-			"channel not found",
+			"success, empty res",
 			func() {
+				expCommitments = []*types.PacketState(nil)
+
 				req = &types.QueryPacketCommitmentsRequest{
 					PortId:    "test-port-id",
 					ChannelId: "test-channel-id",
+					Pagination: &query.PageRequest{
+						Key:        nil,
+						Limit:      2,
+						CountTotal: true,
+					},
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port ID (test-port-id) channel ID (test-channel-id)").Error(),
-			),
+			true,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				expCommitments = make([]*types.PacketState, 9)
 
-				for i := range uint64(9) {
-					commitment := types.NewPacketState(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, i, fmt.Appendf(nil, "hash_%d", i))
-					s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketCommitment(s.chainA.GetContext(), commitment.PortId, commitment.ChannelId, commitment.Sequence, commitment.Data)
+				for i := uint64(0); i < 9; i++ {
+					commitment := types.NewPacketState(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, i, []byte(fmt.Sprintf("hash_%d", i)))
+					suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketCommitment(suite.chainA.GetContext(), commitment.PortId, commitment.ChannelId, commitment.Sequence, commitment.Data)
 					expCommitments[i] = &commitment
 				}
 
@@ -862,33 +773,33 @@ func (s *KeeperTestSuite) TestQueryPacketCommitments() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.PacketCommitments(ctx, req)
+			res, err := suite.chainA.QueryServer.PacketCommitments(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expCommitments, res.Commitments)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expCommitments, res.Commitments)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryPacketReceipt() {
+func (suite *KeeperTestSuite) TestQueryPacketReceipt() {
 	var (
 		req         *types.QueryPacketReceiptRequest
 		expReceived bool
@@ -897,14 +808,14 @@ func (s *KeeperTestSuite) TestQueryPacketReceipt() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -915,10 +826,7 @@ func (s *KeeperTestSuite) TestQueryPacketReceipt() {
 					Sequence:  1,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -929,10 +837,7 @@ func (s *KeeperTestSuite) TestQueryPacketReceipt() {
 					Sequence:  1,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid sequence",
@@ -943,31 +848,14 @@ func (s *KeeperTestSuite) TestQueryPacketReceipt() {
 					Sequence:  0,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errors.New("packet sequence cannot be 0").Error(),
-			),
-		},
-		{
-			"channel not found",
-			func() {
-				req = &types.QueryPacketReceiptRequest{
-					PortId:    "test-port-id",
-					ChannelId: "test-channel-id",
-					Sequence:  1,
-				}
-			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port ID (test-port-id) channel ID (test-channel-id)").Error(),
-			),
+			false,
 		},
 		{
 			"success: receipt not found",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketReceipt(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketReceipt(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1)
 
 				req = &types.QueryPacketReceiptRequest{
 					PortId:    path.EndpointA.ChannelConfig.PortID,
@@ -976,14 +864,14 @@ func (s *KeeperTestSuite) TestQueryPacketReceipt() {
 				}
 				expReceived = false
 			},
-			nil,
+			true,
 		},
 		{
 			"success: receipt found",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketReceipt(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketReceipt(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1)
 
 				req = &types.QueryPacketReceiptRequest{
 					PortId:    path.EndpointA.ChannelConfig.PortID,
@@ -992,33 +880,33 @@ func (s *KeeperTestSuite) TestQueryPacketReceipt() {
 				}
 				expReceived = true
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.PacketReceipt(ctx, req)
+			res, err := suite.chainA.QueryServer.PacketReceipt(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expReceived, res.Received)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expReceived, res.Received)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryPacketAcknowledgement() {
+func (suite *KeeperTestSuite) TestQueryPacketAcknowledgement() {
 	var (
 		req    *types.QueryPacketAcknowledgementRequest
 		expAck []byte
@@ -1027,14 +915,14 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgement() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -1045,10 +933,7 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgement() {
 					Sequence:  0,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -1059,10 +944,7 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgement() {
 					Sequence:  0,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid sequence",
@@ -1073,29 +955,7 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgement() {
 					Sequence:  0,
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errors.New("packet sequence cannot be 0").Error(),
-			),
-		},
-		{
-			"ack not found",
-			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
-				expAck = []byte("hash")
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketAcknowledgement(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1, expAck)
-
-				req = &types.QueryPacketAcknowledgementRequest{
-					PortId:    path.EndpointA.ChannelConfig.PortID,
-					ChannelId: path.EndpointA.ChannelID,
-					Sequence:  2,
-				}
-			},
-			status.Error(
-				codes.NotFound,
-				errors.New("packet acknowledgement hash not found").Error(),
-			),
+			false,
 		},
 		{
 			"channel not found",
@@ -1106,18 +966,15 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgement() {
 					Sequence:  1,
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port ID (test-port-id) channel ID (test-channel-id)").Error(),
-			),
+			false,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 				expAck = []byte("hash")
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketAcknowledgement(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1, expAck)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketAcknowledgement(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1, expAck)
 
 				req = &types.QueryPacketAcknowledgementRequest{
 					PortId:    path.EndpointA.ChannelConfig.PortID,
@@ -1125,33 +982,33 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgement() {
 					Sequence:  1,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.PacketAcknowledgement(ctx, req)
+			res, err := suite.chainA.QueryServer.PacketAcknowledgement(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expAck, res.Acknowledgement)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expAck, res.Acknowledgement)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryPacketAcknowledgements() {
+func (suite *KeeperTestSuite) TestQueryPacketAcknowledgements() {
 	var (
 		req                 *types.QueryPacketAcknowledgementsRequest
 		expAcknowledgements = []*types.PacketState{}
@@ -1160,14 +1017,14 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgements() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid ID",
@@ -1177,35 +1034,36 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgements() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
-			"channel not found",
+			"success, empty res",
 			func() {
+				expAcknowledgements = []*types.PacketState(nil)
+
 				req = &types.QueryPacketAcknowledgementsRequest{
 					PortId:    "test-port-id",
 					ChannelId: "test-channel-id",
+					Pagination: &query.PageRequest{
+						Key:        nil,
+						Limit:      2,
+						CountTotal: true,
+					},
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port ID (test-port-id) channel ID (test-channel-id)").Error(),
-			),
+			true,
 		},
 		{
 			"success, filtered res",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				var commitments []uint64
 
-				for i := range uint64(100) {
-					ack := types.NewPacketState(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, i, fmt.Appendf(nil, "hash_%d", i))
-					s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketAcknowledgement(s.chainA.GetContext(), ack.PortId, ack.ChannelId, ack.Sequence, ack.Data)
+				for i := uint64(0); i < 100; i++ {
+					ack := types.NewPacketState(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, i, []byte(fmt.Sprintf("hash_%d", i)))
+					suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketAcknowledgement(suite.chainA.GetContext(), ack.PortId, ack.ChannelId, ack.Sequence, ack.Data)
 
 					if i < 10 { // populate the store with 100 and query for 10 specific acks
 						expAcknowledgements = append(expAcknowledgements, &ack)
@@ -1220,19 +1078,19 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgements() {
 					Pagination:                nil,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				expAcknowledgements = make([]*types.PacketState, 9)
 
-				for i := range uint64(9) {
-					ack := types.NewPacketState(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, i, fmt.Appendf(nil, "hash_%d", i))
-					s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketAcknowledgement(s.chainA.GetContext(), ack.PortId, ack.ChannelId, ack.Sequence, ack.Data)
+				for i := uint64(0); i < 9; i++ {
+					ack := types.NewPacketState(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, i, []byte(fmt.Sprintf("hash_%d", i)))
+					suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketAcknowledgement(suite.chainA.GetContext(), ack.PortId, ack.ChannelId, ack.Sequence, ack.Data)
 					expAcknowledgements[i] = &ack
 				}
 
@@ -1246,33 +1104,33 @@ func (s *KeeperTestSuite) TestQueryPacketAcknowledgements() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.PacketAcknowledgements(ctx, req)
+			res, err := suite.chainA.QueryServer.PacketAcknowledgements(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expAcknowledgements, res.Acknowledgements)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expAcknowledgements, res.Acknowledgements)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
+func (suite *KeeperTestSuite) TestQueryUnreceivedPackets() {
 	var (
 		req    *types.QueryUnreceivedPacketsRequest
 		expSeq = []uint64(nil)
@@ -1281,14 +1139,14 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -1298,10 +1156,7 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -1311,16 +1166,13 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					ChannelId: "",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid seq",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				req = &types.QueryUnreceivedPacketsRequest{
 					PortId:                    path.EndpointA.ChannelConfig.PortID,
@@ -1328,17 +1180,14 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					PacketCommitmentSequences: []uint64{0},
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errors.New("packet sequence 0 cannot be 0").Error(),
-			),
+			false,
 		},
 		{
 			"invalid seq, ordered channel",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path.SetChannelOrdered()
-				path.Setup()
+				suite.coordinator.Setup(path)
 
 				req = &types.QueryUnreceivedPacketsRequest{
 					PortId:                    path.EndpointA.ChannelConfig.PortID,
@@ -1346,29 +1195,23 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					PacketCommitmentSequences: []uint64{0},
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errors.New("packet sequence 0 cannot be 0").Error(),
-			),
+			false,
 		},
 		{
 			"channel not found",
 			func() {
 				req = &types.QueryUnreceivedPacketsRequest{
-					PortId:    "invalid-port-id", //nolint:goconst
+					PortId:    "invalid-port-id",
 					ChannelId: "invalid-channel-id",
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port-id: invalid-port-id, channel-id invalid-channel-id").Error(),
-			),
+			false,
 		},
 		{
 			"basic success empty packet commitments",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				expSeq = []uint64(nil)
 				req = &types.QueryUnreceivedPacketsRequest{
@@ -1377,13 +1220,13 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					PacketCommitmentSequences: []uint64{},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"basic success unreceived packet commitments",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				// no ack exists
 
@@ -1394,15 +1237,15 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					PacketCommitmentSequences: []uint64{1},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"basic success unreceived packet commitments, nothing to relay",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketReceipt(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketReceipt(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1)
 
 				expSeq = []uint64(nil)
 				req = &types.QueryUnreceivedPacketsRequest{
@@ -1411,13 +1254,13 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					PacketCommitmentSequences: []uint64{1},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success multiple unreceived packet commitments",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 				expSeq = []uint64(nil) // reset
 				packetCommitments := []uint64{}
 
@@ -1426,7 +1269,7 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					packetCommitments = append(packetCommitments, seq)
 
 					if seq%2 == 0 {
-						s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketReceipt(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq)
+						suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketReceipt(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq)
 					} else {
 						expSeq = append(expSeq, seq)
 					}
@@ -1438,14 +1281,14 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					PacketCommitmentSequences: packetCommitments,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"basic success empty packet commitments, ordered channel",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path.SetChannelOrdered()
-				path.Setup()
+				suite.coordinator.Setup(path)
 
 				expSeq = []uint64(nil)
 				req = &types.QueryUnreceivedPacketsRequest{
@@ -1454,14 +1297,14 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					PacketCommitmentSequences: []uint64{},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"basic success unreceived packet commitments, ordered channel",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path.SetChannelOrdered()
-				path.Setup()
+				suite.coordinator.Setup(path)
 
 				// Note: NextSequenceRecv is set to 1 on channel creation.
 				expSeq = []uint64{1}
@@ -1471,20 +1314,20 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					PacketCommitmentSequences: []uint64{1},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"basic success multiple unreceived packet commitments, ordered channel",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path.SetChannelOrdered()
-				path.Setup()
+				suite.coordinator.Setup(path)
 
 				// Exercise scenario from issue #1532. NextSequenceRecv is 5, packet commitments provided are 2, 7, 9, 10.
 				// Packet sequence 2 is already received so only sequences 7, 9, 10 should be considered unreceived.
 				expSeq = []uint64{7, 9, 10}
 				packetCommitments := []uint64{2, 7, 9, 10}
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetNextSequenceRecv(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 5)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetNextSequenceRecv(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 5)
 
 				req = &types.QueryUnreceivedPacketsRequest{
 					PortId:                    path.EndpointA.ChannelConfig.PortID,
@@ -1492,33 +1335,33 @@ func (s *KeeperTestSuite) TestQueryUnreceivedPackets() {
 					PacketCommitmentSequences: packetCommitments,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.UnreceivedPackets(ctx, req)
+			res, err := suite.chainA.QueryServer.UnreceivedPackets(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expSeq, res.Sequences)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expSeq, res.Sequences)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryUnreceivedAcks() {
+func (suite *KeeperTestSuite) TestQueryUnreceivedAcks() {
 	var (
 		req    *types.QueryUnreceivedAcksRequest
 		expSeq = []uint64{}
@@ -1527,14 +1370,14 @@ func (s *KeeperTestSuite) TestQueryUnreceivedAcks() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -1544,10 +1387,7 @@ func (s *KeeperTestSuite) TestQueryUnreceivedAcks() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -1557,29 +1397,13 @@ func (s *KeeperTestSuite) TestQueryUnreceivedAcks() {
 					ChannelId: "",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
-		},
-		{
-			"channel not found",
-			func() {
-				req = &types.QueryUnreceivedAcksRequest{
-					PortId:    "test-port-id",
-					ChannelId: "test-channel-id",
-				}
-			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port ID (test-port-id) channel ID (test-channel-id)").Error(),
-			),
+			false,
 		},
 		{
 			"invalid seq",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				req = &types.QueryUnreceivedAcksRequest{
 					PortId:             path.EndpointA.ChannelConfig.PortID,
@@ -1587,18 +1411,15 @@ func (s *KeeperTestSuite) TestQueryUnreceivedAcks() {
 					PacketAckSequences: []uint64{0},
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errors.New("packet sequence 0 cannot be 0").Error(),
-			),
+			false,
 		},
 		{
 			"basic success unreceived packet acks",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketCommitment(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1, []byte("commitment"))
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketCommitment(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, 1, []byte("commitment"))
 
 				expSeq = []uint64{1}
 				req = &types.QueryUnreceivedAcksRequest{
@@ -1607,13 +1428,13 @@ func (s *KeeperTestSuite) TestQueryUnreceivedAcks() {
 					PacketAckSequences: []uint64{1},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"basic success unreceived packet acknowledgements, nothing to relay",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				expSeq = []uint64(nil)
 				req = &types.QueryUnreceivedAcksRequest{
@@ -1622,13 +1443,13 @@ func (s *KeeperTestSuite) TestQueryUnreceivedAcks() {
 					PacketAckSequences: []uint64{1},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success multiple unreceived packet acknowledgements",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 				expSeq = []uint64{} // reset
 				packetAcks := []uint64{}
 
@@ -1637,7 +1458,7 @@ func (s *KeeperTestSuite) TestQueryUnreceivedAcks() {
 					packetAcks = append(packetAcks, seq)
 
 					if seq%2 == 0 {
-						s.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketCommitment(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq, []byte("commitment"))
+						suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetPacketCommitment(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq, []byte("commitement"))
 						expSeq = append(expSeq, seq)
 					}
 				}
@@ -1648,33 +1469,33 @@ func (s *KeeperTestSuite) TestQueryUnreceivedAcks() {
 					PacketAckSequences: packetAcks,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.UnreceivedAcks(ctx, req)
+			res, err := suite.chainA.QueryServer.UnreceivedAcks(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expSeq, res.Sequences)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expSeq, res.Sequences)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryNextSequenceReceive() {
+func (suite *KeeperTestSuite) TestQueryNextSequenceReceive() {
 	var (
 		req    *types.QueryNextSequenceReceiveRequest
 		expSeq uint64
@@ -1683,14 +1504,14 @@ func (s *KeeperTestSuite) TestQueryNextSequenceReceive() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -1700,10 +1521,7 @@ func (s *KeeperTestSuite) TestQueryNextSequenceReceive() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -1713,10 +1531,7 @@ func (s *KeeperTestSuite) TestQueryNextSequenceReceive() {
 					ChannelId: "",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"channel not found",
@@ -1726,16 +1541,13 @@ func (s *KeeperTestSuite) TestQueryNextSequenceReceive() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrChannelNotFound, "port-id: test-port-id, channel-id test-channel-id").Error(),
-			),
+			false,
 		},
 		{
 			"basic success on unordered channel returns zero",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				expSeq = 0
 				req = &types.QueryNextSequenceReceiveRequest{
@@ -1743,51 +1555,51 @@ func (s *KeeperTestSuite) TestQueryNextSequenceReceive() {
 					ChannelId: path.EndpointA.ChannelID,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"basic success on ordered channel returns the set receive sequence",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path.SetChannelOrdered()
-				path.Setup()
+				suite.coordinator.Setup(path)
 
 				expSeq = 3
 				seq := uint64(3)
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetNextSequenceRecv(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetNextSequenceRecv(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq)
 
 				req = &types.QueryNextSequenceReceiveRequest{
 					PortId:    path.EndpointA.ChannelConfig.PortID,
 					ChannelId: path.EndpointA.ChannelID,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.NextSequenceReceive(ctx, req)
+			res, err := suite.chainA.QueryServer.NextSequenceReceive(ctx, req)
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expSeq, res.NextSequenceReceive)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expSeq, res.NextSequenceReceive)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestQueryNextSequenceSend() {
+func (suite *KeeperTestSuite) TestQueryNextSequenceSend() {
 	var (
 		req    *types.QueryNextSequenceSendRequest
 		expSeq uint64
@@ -1796,14 +1608,14 @@ func (s *KeeperTestSuite) TestQueryNextSequenceSend() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid port ID",
@@ -1813,10 +1625,7 @@ func (s *KeeperTestSuite) TestQueryNextSequenceSend() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"invalid channel ID",
@@ -1826,10 +1635,7 @@ func (s *KeeperTestSuite) TestQueryNextSequenceSend() {
 					ChannelId: "",
 				}
 			},
-			status.Error(
-				codes.InvalidArgument,
-				errorsmod.Wrapf(host.ErrInvalidID, "identifier cannot be blank").Error(),
-			),
+			false,
 		},
 		{
 			"channel not found",
@@ -1839,65 +1645,253 @@ func (s *KeeperTestSuite) TestQueryNextSequenceSend() {
 					ChannelId: "test-channel-id",
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrapf(types.ErrSequenceSendNotFound, "port-id: test-port-id, channel-id test-channel-id").Error(),
-			),
+			false,
 		},
 		{
 			"basic success on unordered channel returns the set send sequence",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
-				path.Setup()
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
 
 				expSeq = 42
 				seq := uint64(42)
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetNextSequenceSend(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetNextSequenceSend(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq)
 				req = &types.QueryNextSequenceSendRequest{
 					PortId:    path.EndpointA.ChannelConfig.PortID,
 					ChannelId: path.EndpointA.ChannelID,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"basic success on ordered channel returns the set send sequence",
 			func() {
-				path := ibctesting.NewPath(s.chainA, s.chainB)
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path.SetChannelOrdered()
-				path.Setup()
+				suite.coordinator.Setup(path)
 
 				expSeq = 3
 				seq := uint64(3)
-				s.chainA.App.GetIBCKeeper().ChannelKeeper.SetNextSequenceSend(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq)
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.SetNextSequenceSend(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, seq)
 
 				req = &types.QueryNextSequenceSendRequest{
 					PortId:    path.EndpointA.ChannelConfig.PortID,
 					ChannelId: path.EndpointA.ChannelID,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
 			tc.malleate()
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
+			res, err := suite.chainA.QueryServer.NextSequenceSend(ctx, req)
 
-			queryServer := keeper.NewQueryServer(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-			res, err := queryServer.NextSequenceSend(ctx, req)
-
-			if tc.expErr == nil {
-				s.Require().NoError(err)
-				s.Require().NotNil(res)
-				s.Require().Equal(expSeq, res.NextSequenceSend)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expSeq, res.NextSequenceSend)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
+}
+
+func (suite *KeeperTestSuite) TestQueryUpgradeError() {
+	var (
+		req        *types.QueryUpgradeErrorRequest
+		upgradeErr *types.UpgradeError
+	)
+
+	testCases := []struct {
+		msg      string
+		malleate func()
+		expPass  bool
+	}{
+		{
+			"empty request",
+			func() {
+				req = nil
+			},
+			false,
+		},
+		{
+			"invalid port ID",
+			func() {
+				req = &types.QueryUpgradeErrorRequest{
+					PortId:    "",
+					ChannelId: "test-channel-id",
+				}
+			},
+			false,
+		},
+		{
+			"invalid channel ID",
+			func() {
+				req = &types.QueryUpgradeErrorRequest{
+					PortId:    "test-port-id",
+					ChannelId: "",
+				}
+			},
+			false,
+		},
+		{
+			"channel not found",
+			func() {
+				req = &types.QueryUpgradeErrorRequest{
+					PortId:    "test-port-id",
+					ChannelId: "test-channel-id",
+				}
+			},
+			false,
+		},
+		{
+			"success",
+			func() {
+				path := ibctesting.NewPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(path)
+				upgradeErr = types.NewUpgradeError(uint64(1), fmt.Errorf("test error"))
+				suite.chainA.App.GetIBCKeeper().ChannelKeeper.WriteErrorReceipt(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, upgradeErr)
+
+				req = &types.QueryUpgradeErrorRequest{
+					PortId:    path.EndpointA.ChannelConfig.PortID,
+					ChannelId: path.EndpointA.ChannelID,
+				}
+			},
+			true,
+		},
+	}
+
+	for _, tc := range testCases {
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
+
+			tc.malleate()
+
+			ctx := suite.chainA.GetContext()
+			res, err := suite.chainA.QueryServer.UpgradeError(ctx, req)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(upgradeErr.GetErrorReceipt(), res.ErrorReceipt)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
+	}
+}
+
+func (suite *KeeperTestSuite) TestQueryUpgrade() {
+	var (
+		req             *types.QueryUpgradeRequest
+		expectedUpgrade types.Upgrade
+	)
+
+	testCases := []struct {
+		msg      string
+		malleate func()
+		expPass  bool
+	}{
+		{
+			"empty request",
+			func() {
+				req = nil
+			},
+			false,
+		},
+		{
+			"invalid port ID",
+			func() {
+				req = &types.QueryUpgradeRequest{
+					PortId:    "",
+					ChannelId: "test-channel-id",
+				}
+			},
+			false,
+		},
+		{
+			"invalid channel ID",
+			func() {
+				req = &types.QueryUpgradeRequest{
+					PortId:    "test-port-id",
+					ChannelId: "",
+				}
+			},
+			false,
+		},
+		{
+			"channel not found",
+			func() {
+				req = &types.QueryUpgradeRequest{
+					PortId:    "test-port-id",
+					ChannelId: "test-channel-id",
+				}
+			},
+			false,
+		},
+		{
+			"upgrade not found",
+			func() {
+				storeKey := suite.chainA.GetSimApp().GetKey(exported.StoreKey)
+				kvStore := suite.chainA.GetContext().KVStore(storeKey)
+				kvStore.Delete(host.ChannelUpgradeKey(req.PortId, req.ChannelId))
+			},
+			false,
+		},
+		{
+			"success",
+			func() {
+			},
+			true,
+		},
+	}
+
+	for _, tc := range testCases {
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
+			path := ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
+
+			expectedUpgrade = types.NewUpgrade(
+				types.NewUpgradeFields(types.UNORDERED, []string{ibctesting.FirstConnectionID}, mock.Version),
+				types.NewTimeout(clienttypes.ZeroHeight(), 1000000),
+				0,
+			)
+
+			suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper.SetUpgrade(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, expectedUpgrade)
+
+			req = &types.QueryUpgradeRequest{
+				PortId:    path.EndpointA.ChannelConfig.PortID,
+				ChannelId: path.EndpointA.ChannelID,
+			}
+
+			tc.malleate()
+
+			ctx := suite.chainA.GetContext()
+			res, err := suite.chainA.QueryServer.Upgrade(ctx, req)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expectedUpgrade, res.Upgrade)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
+	}
+}
+
+func (suite *KeeperTestSuite) TestQueryChannelParams() {
+	ctx := suite.chainA.GetContext()
+	expParams := types.DefaultParams()
+	res, _ := suite.chainA.QueryServer.ChannelParams(ctx, &types.QueryChannelParamsRequest{})
+	suite.Require().Equal(&expParams, res.Params)
 }

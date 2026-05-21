@@ -1,7 +1,6 @@
 package types_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,89 +8,146 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
 
-	ibc "github.com/cosmos/ibc-go/v11/modules/core"
-	"github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+	ibc "github.com/cosmos/ibc-go/v8/modules/core"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
 )
 
 func TestCodecTypeRegistration(t *testing.T) {
 	testCases := []struct {
-		name     string
-		typeURL  string
-		expError error
+		name    string
+		typeURL string
+		expPass bool
 	}{
+		{
+			"success: Channel",
+			sdk.MsgTypeURL(&types.Channel{}),
+			true,
+		},
+		{
+			"success: Counterparty",
+			sdk.MsgTypeURL(&types.Counterparty{}),
+			true,
+		},
 		{
 			"success: Packet",
 			sdk.MsgTypeURL(&types.Packet{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgChannelOpenInit",
 			sdk.MsgTypeURL(&types.MsgChannelOpenInit{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgChannelOpenTry",
 			sdk.MsgTypeURL(&types.MsgChannelOpenTry{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgChannelOpenAck",
 			sdk.MsgTypeURL(&types.MsgChannelOpenAck{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgChannelOpenConfirm",
 			sdk.MsgTypeURL(&types.MsgChannelOpenConfirm{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgChannelCloseInit",
 			sdk.MsgTypeURL(&types.MsgChannelCloseInit{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgChannelCloseConfirm",
 			sdk.MsgTypeURL(&types.MsgChannelCloseConfirm{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgRecvPacket",
 			sdk.MsgTypeURL(&types.MsgRecvPacket{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgAcknowledgement",
 			sdk.MsgTypeURL(&types.MsgAcknowledgement{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgTimeout",
 			sdk.MsgTypeURL(&types.MsgTimeout{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgTimeoutOnClose",
 			sdk.MsgTypeURL(&types.MsgTimeoutOnClose{}),
-			nil,
+			true,
+		},
+		{
+			"success: MsgChannelUpgradeInit",
+			sdk.MsgTypeURL(&types.MsgChannelUpgradeInit{}),
+			true,
+		},
+		{
+			"success: MsgChannelUpgradeTry",
+			sdk.MsgTypeURL(&types.MsgChannelUpgradeTry{}),
+			true,
+		},
+		{
+			"success: MsgChannelUpgradeAck",
+			sdk.MsgTypeURL(&types.MsgChannelUpgradeAck{}),
+			true,
+		},
+		{
+			"success: MsgChannelUpgradeConfirm",
+			sdk.MsgTypeURL(&types.MsgChannelUpgradeConfirm{}),
+			true,
+		},
+		{
+			"success: MsgChannelUpgradeOpen",
+			sdk.MsgTypeURL(&types.MsgChannelUpgradeOpen{}),
+			true,
+		},
+		{
+			"success: MsgChannelUpgradeTimeout",
+			sdk.MsgTypeURL(&types.MsgChannelUpgradeTimeout{}),
+			true,
+		},
+		{
+			"success: MsgChannelUpgradeCancel",
+			sdk.MsgTypeURL(&types.MsgChannelUpgradeCancel{}),
+			true,
+		},
+		{
+			"success: MsgPruneAcknowledgements",
+			sdk.MsgTypeURL(&types.MsgPruneAcknowledgements{}),
+			true,
+		},
+		{
+			"success: MsgUpdateParams",
+			sdk.MsgTypeURL(&types.MsgUpdateParams{}),
+			true,
 		},
 		{
 			"type not registered on codec",
 			"ibc.invalid.MsgTypeURL",
-			errors.New("unable to resolve type URL ibc.invalid.MsgTypeURL"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
+		tc := tc
+
 		t.Run(tc.name, func(t *testing.T) {
 			encodingCfg := moduletestutil.MakeTestEncodingConfig(ibc.AppModuleBasic{})
 			msg, err := encodingCfg.Codec.InterfaceRegistry().Resolve(tc.typeURL)
 
-			if tc.expError == nil {
+			if tc.expPass {
 				require.NotNil(t, msg)
 				require.NoError(t, err)
 			} else {
 				require.Nil(t, msg)
-				require.ErrorContains(t, err, tc.expError.Error())
+				require.Error(t, err)
 			}
 		})
 	}

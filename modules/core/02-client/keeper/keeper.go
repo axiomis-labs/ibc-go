@@ -5,91 +5,70 @@ import (
 	"fmt"
 	"strings"
 
-	corestore "cosmossdk.io/core/store"
 	errorsmod "cosmossdk.io/errors"
-	"cosmossdk.io/log/v2"
+	"cosmossdk.io/log"
+	"cosmossdk.io/store/prefix"
+	storetypes "cosmossdk.io/store/types"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 
 	"github.com/cosmos/cosmos-sdk/codec"
-	"github.com/cosmos/cosmos-sdk/runtime"
-	"github.com/cosmos/cosmos-sdk/store/v2/prefix"
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibctm "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
-	localhost "github.com/cosmos/ibc-go/v11/modules/light-clients/09-localhost"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	localhost "github.com/cosmos/ibc-go/v8/modules/light-clients/09-localhost"
 )
 
 // Keeper represents a type that grants read and write permissions to any client
 // state information
 type Keeper struct {
-	storeService  corestore.KVStoreService
-	cdc           codec.BinaryCodec
-	router        *types.Router
-	upgradeKeeper types.UpgradeKeeper
+	storeKey       storetypes.StoreKey
+	cdc            codec.BinaryCodec
+	consensusHost  types.ConsensusHost
+	legacySubspace types.ParamSubspace
+	stakingKeeper  types.StakingKeeper
+	upgradeKeeper  types.UpgradeKeeper
 }
 
 // NewKeeper creates a new NewKeeper instance
-func NewKeeper(cdc codec.BinaryCodec, storeService corestore.KVStoreService, uk types.UpgradeKeeper) *Keeper {
-	router := types.NewRouter()
-	localhostModule := localhost.NewLightClientModule(cdc, storeService)
-	router.AddRoute(exported.Localhost, localhostModule)
-
-	return &Keeper{
-		storeService:  storeService,
-		cdc:           cdc,
-		router:        router,
-		upgradeKeeper: uk,
+func NewKeeper(cdc codec.BinaryCodec, key storetypes.StoreKey, legacySubspace types.ParamSubspace, sk types.StakingKeeper, uk types.UpgradeKeeper) Keeper {
+	return Keeper{
+		storeKey:       key,
+		cdc:            cdc,
+		legacySubspace: legacySubspace,
+		stakingKeeper:  sk,
+		upgradeKeeper:  uk,
 	}
-}
-
-// Codec returns the IBC Client module codec.
-func (k *Keeper) Codec() codec.BinaryCodec {
-	return k.cdc
 }
 
 // Logger returns a module-specific logger.
-func (*Keeper) Logger(ctx sdk.Context) log.Logger {
+func (Keeper) Logger(ctx sdk.Context) log.Logger {
 	return ctx.Logger().With("module", "x/"+exported.ModuleName+"/"+types.SubModuleName)
 }
 
-// AddRoute adds a new route to the underlying router.
-func (k *Keeper) AddRoute(clientType string, module exported.LightClientModule) {
-	k.router.AddRoute(clientType, module)
+// CreateLocalhostClient initialises the 09-localhost client state and sets it in state.
+func (k Keeper) CreateLocalhostClient(ctx sdk.Context) error {
+	var clientState localhost.ClientState
+	return clientState.Initialize(ctx, k.cdc, k.ClientStore(ctx, exported.LocalhostClientID), nil)
 }
 
-// GetStoreProvider returns the light client store provider.
-func (k *Keeper) GetStoreProvider() types.StoreProvider {
-	return types.NewStoreProvider(k.storeService)
+// UpdateLocalhostClient updates the 09-localhost client to the latest block height and chain ID.
+func (k Keeper) UpdateLocalhostClient(ctx sdk.Context, clientState exported.ClientState) []exported.Height {
+	return clientState.UpdateState(ctx, k.cdc, k.ClientStore(ctx, exported.LocalhostClientID), nil)
 }
 
-// Route returns the light client module for the given client identifier.
-func (k *Keeper) Route(ctx sdk.Context, clientID string) (exported.LightClientModule, error) {
-	clientType, _, err := types.ParseClientIdentifier(clientID)
-	if err != nil {
-		return nil, errorsmod.Wrapf(err, "unable to parse client identifier %s", clientID)
+// SetConsensusHost sets a custom ConsensusHost for self client state and consensus state validation.
+func (k *Keeper) SetConsensusHost(consensusHost types.ConsensusHost) {
+	if consensusHost == nil {
+		panic(fmt.Errorf("cannot set a nil self consensus host"))
 	}
 
-	if !k.GetParams(ctx).IsAllowedClient(clientType) {
-		return nil, errorsmod.Wrapf(
-			types.ErrInvalidClientType,
-			"client (%s) type %s is not in the allowed client list", clientID, clientType,
-		)
-	}
-
-	clientModule, found := k.router.GetRoute(clientType)
-	if !found {
-		return nil, errorsmod.Wrap(types.ErrRouteNotFound, clientID)
-	}
-
-	return clientModule, nil
+	k.consensusHost = consensusHost
 }
 
 // GenerateClientIdentifier returns the next client identifier.
-func (k *Keeper) GenerateClientIdentifier(ctx sdk.Context, clientType string) string {
+func (k Keeper) GenerateClientIdentifier(ctx sdk.Context, clientType string) string {
 	nextClientSeq := k.GetNextClientSequence(ctx)
 	clientID := types.FormatClientIdentifier(clientType, nextClientSeq)
 
@@ -99,71 +78,46 @@ func (k *Keeper) GenerateClientIdentifier(ctx sdk.Context, clientType string) st
 }
 
 // GetClientState gets a particular client from the store
-func (k *Keeper) GetClientState(ctx sdk.Context, clientID string) (exported.ClientState, bool) {
+func (k Keeper) GetClientState(ctx sdk.Context, clientID string) (exported.ClientState, bool) {
 	store := k.ClientStore(ctx, clientID)
 	bz := store.Get(host.ClientStateKey())
 	if len(bz) == 0 {
 		return nil, false
 	}
 
-	clientState := types.MustUnmarshalClientState(k.cdc, bz)
+	clientState := k.MustUnmarshalClientState(bz)
 	return clientState, true
 }
 
 // SetClientState sets a particular Client to the store
-func (k *Keeper) SetClientState(ctx sdk.Context, clientID string, clientState exported.ClientState) {
+func (k Keeper) SetClientState(ctx sdk.Context, clientID string, clientState exported.ClientState) {
 	store := k.ClientStore(ctx, clientID)
-	store.Set(host.ClientStateKey(), types.MustMarshalClientState(k.cdc, clientState))
-}
-
-// GetClientCreator returns the creator of a client
-func (k *Keeper) GetClientCreator(ctx sdk.Context, clientID string) sdk.AccAddress {
-	store := k.ClientStore(ctx, clientID)
-	bz := store.Get(types.CreatorKey())
-	if len(bz) == 0 {
-		return nil
-	}
-	return sdk.AccAddress(bz)
-}
-
-// SetClientCreator sets the creator of a client
-func (k *Keeper) SetClientCreator(ctx sdk.Context, clientID string, creator sdk.AccAddress) {
-	store := k.ClientStore(ctx, clientID)
-	store.Set(types.CreatorKey(), creator.Bytes())
-}
-
-// DeleteClientCreator deletes the creator of a client
-func (k *Keeper) DeleteClientCreator(ctx sdk.Context, clientID string) {
-	store := k.ClientStore(ctx, clientID)
-	store.Delete(types.CreatorKey())
+	store.Set(host.ClientStateKey(), k.MustMarshalClientState(clientState))
 }
 
 // GetClientConsensusState gets the stored consensus state from a client at a given height.
-func (k *Keeper) GetClientConsensusState(ctx sdk.Context, clientID string, height exported.Height) (exported.ConsensusState, bool) {
+func (k Keeper) GetClientConsensusState(ctx sdk.Context, clientID string, height exported.Height) (exported.ConsensusState, bool) {
 	store := k.ClientStore(ctx, clientID)
 	bz := store.Get(host.ConsensusStateKey(height))
 	if len(bz) == 0 {
 		return nil, false
 	}
 
-	consensusState := types.MustUnmarshalConsensusState(k.cdc, bz)
+	consensusState := k.MustUnmarshalConsensusState(bz)
 	return consensusState, true
 }
 
 // SetClientConsensusState sets a ConsensusState to a particular client at the given
 // height
-func (k *Keeper) SetClientConsensusState(ctx sdk.Context, clientID string, height exported.Height, consensusState exported.ConsensusState) {
+func (k Keeper) SetClientConsensusState(ctx sdk.Context, clientID string, height exported.Height, consensusState exported.ConsensusState) {
 	store := k.ClientStore(ctx, clientID)
-	store.Set(host.ConsensusStateKey(height), types.MustMarshalConsensusState(k.cdc, consensusState))
+	store.Set(host.ConsensusStateKey(height), k.MustMarshalConsensusState(consensusState))
 }
 
 // GetNextClientSequence gets the next client sequence from the store.
-func (k *Keeper) GetNextClientSequence(ctx sdk.Context) uint64 {
-	store := k.storeService.OpenKVStore(ctx)
-	bz, err := store.Get([]byte(types.KeyNextClientSequence))
-	if err != nil {
-		panic(err)
-	}
+func (k Keeper) GetNextClientSequence(ctx sdk.Context) uint64 {
+	store := ctx.KVStore(k.storeKey)
+	bz := store.Get([]byte(types.KeyNextClientSequence))
 	if len(bz) == 0 {
 		panic(errors.New("next client sequence is nil"))
 	}
@@ -172,22 +126,20 @@ func (k *Keeper) GetNextClientSequence(ctx sdk.Context) uint64 {
 }
 
 // SetNextClientSequence sets the next client sequence to the store.
-func (k *Keeper) SetNextClientSequence(ctx sdk.Context, sequence uint64) {
-	store := k.storeService.OpenKVStore(ctx)
+func (k Keeper) SetNextClientSequence(ctx sdk.Context, sequence uint64) {
+	store := ctx.KVStore(k.storeKey)
 	bz := sdk.Uint64ToBigEndian(sequence)
-	if err := store.Set([]byte(types.KeyNextClientSequence), bz); err != nil {
-		panic(err)
-	}
+	store.Set([]byte(types.KeyNextClientSequence), bz)
 }
 
 // IterateConsensusStates provides an iterator over all stored consensus states.
 // objects. For each State object, cb will be called. If the cb returns true,
 // the iterator will close and stop.
-func (k *Keeper) IterateConsensusStates(ctx sdk.Context, cb func(clientID string, cs types.ConsensusStateWithHeight) bool) {
-	store := runtime.KVStoreAdapter(k.storeService.OpenKVStore(ctx))
+func (k Keeper) IterateConsensusStates(ctx sdk.Context, cb func(clientID string, cs types.ConsensusStateWithHeight) bool) {
+	store := ctx.KVStore(k.storeKey)
 	iterator := storetypes.KVStorePrefixIterator(store, host.KeyClientStorePrefix)
 
-	defer sdk.LogDeferred(k.Logger(ctx), func() error { return iterator.Close() })
+	defer sdk.LogDeferred(ctx.Logger(), func() error { return iterator.Close() })
 	for ; iterator.Valid(); iterator.Next() {
 		keySplit := strings.Split(string(iterator.Key()), "/")
 		// consensus key is in the format "clients/<clientID>/consensusStates/<height>"
@@ -196,7 +148,7 @@ func (k *Keeper) IterateConsensusStates(ctx sdk.Context, cb func(clientID string
 		}
 		clientID := keySplit[1]
 		height := types.MustParseHeight(keySplit[3])
-		consensusState := types.MustUnmarshalConsensusState(k.cdc, iterator.Value())
+		consensusState := k.MustUnmarshalConsensusState(iterator.Value())
 
 		consensusStateWithHeight := types.NewConsensusStateWithHeight(height, consensusState)
 
@@ -206,44 +158,8 @@ func (k *Keeper) IterateConsensusStates(ctx sdk.Context, cb func(clientID string
 	}
 }
 
-// iterateMetadata provides an iterator over all stored metadata keys in the client store.
-// For each metadata object, it will perform a callback.
-func (k *Keeper) iterateMetadata(ctx sdk.Context, cb func(clientID string, key, value []byte) bool) {
-	store := runtime.KVStoreAdapter(k.storeService.OpenKVStore(ctx))
-	iterator := storetypes.KVStorePrefixIterator(store, host.KeyClientStorePrefix)
-
-	defer sdk.LogDeferred(k.Logger(ctx), func() error { return iterator.Close() })
-	for ; iterator.Valid(); iterator.Next() {
-		split := strings.Split(string(iterator.Key()), "/")
-		if len(split) == 3 && split[2] == string(host.KeyClientState) {
-			// skip client state keys
-			continue
-		}
-
-		if len(split) == 4 && split[2] == string(host.KeyConsensusStatePrefix) {
-			// skip consensus state keys
-			continue
-		}
-
-		if split[0] != string(host.KeyClientStorePrefix) {
-			panic(errorsmod.Wrapf(host.ErrInvalidPath, "path does not begin with client store prefix: expected %s, got %s", host.KeyClientStorePrefix, split[0]))
-		}
-		if strings.TrimSpace(split[1]) == "" {
-			panic(errorsmod.Wrap(host.ErrInvalidPath, "clientID is empty"))
-		}
-
-		clientID := split[1]
-
-		key := []byte(strings.Join(split[2:], "/"))
-
-		if cb(clientID, key, iterator.Value()) {
-			break
-		}
-	}
-}
-
 // GetAllGenesisClients returns all the clients in state with their client ids returned as IdentifiedClientState
-func (k *Keeper) GetAllGenesisClients(ctx sdk.Context) types.IdentifiedClientStates {
+func (k Keeper) GetAllGenesisClients(ctx sdk.Context) types.IdentifiedClientStates {
 	var genClients types.IdentifiedClientStates
 	k.IterateClientStates(ctx, nil, func(clientID string, cs exported.ClientState) bool {
 		genClients = append(genClients, types.NewIdentifiedClientState(clientID, cs))
@@ -256,29 +172,36 @@ func (k *Keeper) GetAllGenesisClients(ctx sdk.Context) types.IdentifiedClientSta
 // GetAllClientMetadata will take a list of IdentifiedClientState and return a list
 // of IdentifiedGenesisMetadata necessary for exporting and importing client metadata
 // into the client store.
-func (k *Keeper) GetAllClientMetadata(ctx sdk.Context, genClients []types.IdentifiedClientState) ([]types.IdentifiedGenesisMetadata, error) {
-	metadataMap := make(map[string][]types.GenesisMetadata)
-	k.iterateMetadata(ctx, func(clientID string, key, value []byte) bool {
-		metadataMap[clientID] = append(metadataMap[clientID], types.NewGenesisMetadata(key, value))
-		return false
-	})
-
+func (k Keeper) GetAllClientMetadata(ctx sdk.Context, genClients []types.IdentifiedClientState) ([]types.IdentifiedGenesisMetadata, error) {
 	genMetadata := make([]types.IdentifiedGenesisMetadata, 0)
 	for _, ic := range genClients {
-		metadata := metadataMap[ic.ClientId]
-		if len(metadata) != 0 {
-			genMetadata = append(genMetadata, types.NewIdentifiedGenesisMetadata(
-				ic.ClientId,
-				metadata,
-			))
+		cs, err := types.UnpackClientState(ic.ClientState)
+		if err != nil {
+			return nil, err
 		}
+		gms := cs.ExportMetadata(k.ClientStore(ctx, ic.ClientId))
+		if len(gms) == 0 {
+			continue
+		}
+		clientMetadata := make([]types.GenesisMetadata, len(gms))
+		for i, metadata := range gms {
+			cmd, ok := metadata.(types.GenesisMetadata)
+			if !ok {
+				return nil, errorsmod.Wrapf(types.ErrInvalidClientMetadata, "expected metadata type: %T, got: %T",
+					types.GenesisMetadata{}, cmd)
+			}
+			clientMetadata[i] = cmd
+		}
+		genMetadata = append(genMetadata, types.NewIdentifiedGenesisMetadata(
+			ic.ClientId,
+			clientMetadata,
+		))
 	}
-
 	return genMetadata, nil
 }
 
 // SetAllClientMetadata takes a list of IdentifiedGenesisMetadata and stores all of the metadata in the client store at the appropriate paths.
-func (k *Keeper) SetAllClientMetadata(ctx sdk.Context, genMetadata []types.IdentifiedGenesisMetadata) {
+func (k Keeper) SetAllClientMetadata(ctx sdk.Context, genMetadata []types.IdentifiedGenesisMetadata) {
 	for _, igm := range genMetadata {
 		// create client store
 		store := k.ClientStore(ctx, igm.ClientId)
@@ -290,7 +213,7 @@ func (k *Keeper) SetAllClientMetadata(ctx sdk.Context, genMetadata []types.Ident
 }
 
 // GetAllConsensusStates returns all stored client consensus states.
-func (k *Keeper) GetAllConsensusStates(ctx sdk.Context) types.ClientsConsensusStates {
+func (k Keeper) GetAllConsensusStates(ctx sdk.Context) types.ClientsConsensusStates {
 	clientConsStates := make(types.ClientsConsensusStates, 0)
 	mapClientIDToConsStateIdx := make(map[string]int)
 
@@ -316,77 +239,63 @@ func (k *Keeper) GetAllConsensusStates(ctx sdk.Context) types.ClientsConsensusSt
 
 // HasClientConsensusState returns if keeper has a ConsensusState for a particular
 // client at the given height
-func (k *Keeper) HasClientConsensusState(ctx sdk.Context, clientID string, height exported.Height) bool {
+func (k Keeper) HasClientConsensusState(ctx sdk.Context, clientID string, height exported.Height) bool {
 	store := k.ClientStore(ctx, clientID)
 	return store.Has(host.ConsensusStateKey(height))
 }
 
 // GetLatestClientConsensusState gets the latest ConsensusState stored for a given client
-func (k *Keeper) GetLatestClientConsensusState(ctx sdk.Context, clientID string) (exported.ConsensusState, bool) {
-	clientModule, err := k.Route(ctx, clientID)
-	if err != nil {
+func (k Keeper) GetLatestClientConsensusState(ctx sdk.Context, clientID string) (exported.ConsensusState, bool) {
+	clientState, ok := k.GetClientState(ctx, clientID)
+	if !ok {
 		return nil, false
 	}
-
-	return k.GetClientConsensusState(ctx, clientID, clientModule.LatestHeight(ctx, clientID))
+	return k.GetClientConsensusState(ctx, clientID, clientState.GetLatestHeight())
 }
 
-// VerifyMembership retrieves the light client module for the clientID and verifies the proof of the existence of a key-value pair at a specified height.
-func (k *Keeper) VerifyMembership(ctx sdk.Context, clientID string, height exported.Height, delayTimePeriod uint64, delayBlockPeriod uint64, proof []byte, path exported.Path, value []byte) error {
-	clientModule, err := k.Route(ctx, clientID)
-	if err != nil {
-		return err
-	}
-
-	if status := clientModule.Status(ctx, clientID); status != exported.Active {
-		return errorsmod.Wrapf(types.ErrClientNotActive, "cannot call verify membership on client (%s) with status %s", clientID, status)
-	}
-
-	return clientModule.VerifyMembership(ctx, clientID, height, delayTimePeriod, delayBlockPeriod, proof, path, value)
+// GetSelfConsensusState introspects the (self) past historical info at a given height
+// and returns the expected consensus state at that height.
+// For now, can only retrieve self consensus states for the current revision
+func (k Keeper) GetSelfConsensusState(ctx sdk.Context, height exported.Height) (exported.ConsensusState, error) {
+	return k.consensusHost.GetSelfConsensusState(ctx, height)
 }
 
-// VerifyNonMembership retrieves the light client module for the clientID and verifies the absence of a given key at a specified height.
-func (k *Keeper) VerifyNonMembership(ctx sdk.Context, clientID string, height exported.Height, delayTimePeriod uint64, delayBlockPeriod uint64, proof []byte, path exported.Path) error {
-	clientModule, err := k.Route(ctx, clientID)
-	if err != nil {
-		return err
-	}
-
-	if status := clientModule.Status(ctx, clientID); status != exported.Active {
-		return errorsmod.Wrapf(types.ErrClientNotActive, "cannot call verify non membership on client (%s) with status %s", clientID, status)
-	}
-
-	return clientModule.VerifyNonMembership(ctx, clientID, height, delayTimePeriod, delayBlockPeriod, proof, path)
+// ValidateSelfClient validates the client parameters for a client of the running chain.
+// This function is only used to validate the client state the counterparty stores for this chain.
+// NOTE: If the client type is not of type Tendermint then delegate to a custom client validator function.
+// This allows support for non-Tendermint clients, for example 08-wasm clients.
+func (k Keeper) ValidateSelfClient(ctx sdk.Context, clientState exported.ClientState) error {
+	return k.consensusHost.ValidateSelfClient(ctx, clientState)
 }
 
 // GetUpgradePlan executes the upgrade keeper GetUpgradePlan function.
-func (k *Keeper) GetUpgradePlan(ctx sdk.Context) (upgradetypes.Plan, error) {
+func (k Keeper) GetUpgradePlan(ctx sdk.Context) (upgradetypes.Plan, error) {
 	return k.upgradeKeeper.GetUpgradePlan(ctx)
 }
 
 // GetUpgradedClient executes the upgrade keeper GetUpgradeClient function.
-func (k *Keeper) GetUpgradedClient(ctx sdk.Context, planHeight int64) ([]byte, error) {
+func (k Keeper) GetUpgradedClient(ctx sdk.Context, planHeight int64) ([]byte, error) {
 	return k.upgradeKeeper.GetUpgradedClient(ctx, planHeight)
 }
 
 // GetUpgradedConsensusState returns the upgraded consensus state
-func (k *Keeper) GetUpgradedConsensusState(ctx sdk.Context, planHeight int64) ([]byte, error) {
+func (k Keeper) GetUpgradedConsensusState(ctx sdk.Context, planHeight int64) ([]byte, error) {
 	return k.upgradeKeeper.GetUpgradedConsensusState(ctx, planHeight)
 }
 
 // SetUpgradedConsensusState executes the upgrade keeper SetUpgradedConsensusState function.
-func (k *Keeper) SetUpgradedConsensusState(ctx sdk.Context, planHeight int64, bz []byte) error {
+func (k Keeper) SetUpgradedConsensusState(ctx sdk.Context, planHeight int64, bz []byte) error {
 	return k.upgradeKeeper.SetUpgradedConsensusState(ctx, planHeight, bz)
 }
 
-// IterateClientStates provides an iterator over all stored ibc ClientState
-// objects using the provided store prefix. For each ClientState object, cb will be called. If the cb returns true,
+// IterateClientStates provides an iterator over all stored light client State
+// objects. For each State object, cb will be called. If the cb returns true,
 // the iterator will close and stop.
-func (k *Keeper) IterateClientStates(ctx sdk.Context, storePrefix []byte, cb func(clientID string, cs exported.ClientState) bool) {
-	store := runtime.KVStoreAdapter(k.storeService.OpenKVStore(ctx))
-	iterator := storetypes.KVStorePrefixIterator(store, host.PrefixedClientStoreKey(storePrefix))
+func (k Keeper) IterateClientStates(ctx sdk.Context, storeprefix []byte, cb func(clientID string, cs exported.ClientState) bool) {
+	store := ctx.KVStore(k.storeKey)
+	iterator := storetypes.KVStorePrefixIterator(store, host.PrefixedClientStoreKey(storeprefix))
 
-	defer sdk.LogDeferred(k.Logger(ctx), func() error { return iterator.Close() })
+	defer sdk.LogDeferred(ctx.Logger(), func() error { return iterator.Close() })
 	for ; iterator.Valid(); iterator.Next() {
 		path := string(iterator.Key())
 		if !strings.Contains(path, host.KeyClientState) {
@@ -395,7 +304,7 @@ func (k *Keeper) IterateClientStates(ctx sdk.Context, storePrefix []byte, cb fun
 		}
 
 		clientID := host.MustParseClientStatePath(path)
-		clientState := types.MustUnmarshalClientState(k.cdc, iterator.Value())
+		clientState := k.MustUnmarshalClientState(iterator.Value())
 
 		if cb(clientID, clientState) {
 			break
@@ -404,7 +313,7 @@ func (k *Keeper) IterateClientStates(ctx sdk.Context, storePrefix []byte, cb fun
 }
 
 // GetAllClients returns all stored light client State objects.
-func (k *Keeper) GetAllClients(ctx sdk.Context) []exported.ClientState {
+func (k Keeper) GetAllClients(ctx sdk.Context) []exported.ClientState {
 	var states []exported.ClientState
 	k.IterateClientStates(ctx, nil, func(_ string, state exported.ClientState) bool {
 		states = append(states, state)
@@ -416,56 +325,24 @@ func (k *Keeper) GetAllClients(ctx sdk.Context) []exported.ClientState {
 
 // ClientStore returns isolated prefix store for each client so they can read/write in separate
 // namespace without being able to read/write other client's data
-func (k *Keeper) ClientStore(ctx sdk.Context, clientID string) storetypes.KVStore {
-	clientPrefix := fmt.Appendf(nil, "%s/%s/", host.KeyClientStorePrefix, clientID)
-	store := runtime.KVStoreAdapter(k.storeService.OpenKVStore(ctx))
-	return prefix.NewStore(store, clientPrefix)
+func (k Keeper) ClientStore(ctx sdk.Context, clientID string) storetypes.KVStore {
+	clientPrefix := []byte(fmt.Sprintf("%s/%s/", host.KeyClientStorePrefix, clientID))
+	return prefix.NewStore(ctx.KVStore(k.storeKey), clientPrefix)
 }
 
-// GetClientStatus returns the status for a client state  given a client identifier. If the client type is not in the allowed
+// GetClientStatus returns the status for a given clientState. If the client type is not in the allowed
 // clients param field, Unauthorized is returned, otherwise the client state status is returned.
-func (k *Keeper) GetClientStatus(ctx sdk.Context, clientID string) exported.Status {
-	clientModule, err := k.Route(ctx, clientID)
-	if err != nil {
+func (k Keeper) GetClientStatus(ctx sdk.Context, clientState exported.ClientState, clientID string) exported.Status {
+	if !k.GetParams(ctx).IsAllowedClient(clientState.ClientType()) {
 		return exported.Unauthorized
 	}
-
-	return clientModule.Status(ctx, clientID)
-}
-
-// GetClientLatestHeight returns the latest height of a client state for a given client identifier. If the client type is not in the allowed
-// clients param field, a zero value height is returned, otherwise the client state latest height is returned.
-func (k *Keeper) GetClientLatestHeight(ctx sdk.Context, clientID string) types.Height {
-	clientModule, err := k.Route(ctx, clientID)
-	if err != nil {
-		return types.ZeroHeight()
-	}
-
-	var latestHeight types.Height
-	latestHeight, ok := clientModule.LatestHeight(ctx, clientID).(types.Height)
-	if !ok {
-		panic(fmt.Errorf("cannot convert %T to %T", clientModule.LatestHeight, latestHeight))
-	}
-	return latestHeight
-}
-
-// GetClientTimestampAtHeight returns the timestamp in nanoseconds of the consensus state at the given height.
-func (k *Keeper) GetClientTimestampAtHeight(ctx sdk.Context, clientID string, height exported.Height) (uint64, error) {
-	clientModule, err := k.Route(ctx, clientID)
-	if err != nil {
-		return 0, err
-	}
-
-	return clientModule.TimestampAtHeight(ctx, clientID, height)
+	return clientState.Status(ctx, k.ClientStore(ctx, clientID), k.cdc)
 }
 
 // GetParams returns the total set of ibc-client parameters.
-func (k *Keeper) GetParams(ctx sdk.Context) types.Params {
-	store := k.storeService.OpenKVStore(ctx)
-	bz, err := store.Get([]byte(types.ParamsKey))
-	if err != nil {
-		panic(err)
-	}
+func (k Keeper) GetParams(ctx sdk.Context) types.Params {
+	store := ctx.KVStore(k.storeKey)
+	bz := store.Get([]byte(types.ParamsKey))
 	if bz == nil { // only panic on unset params and not on empty params
 		panic(errors.New("client params are not set in store"))
 	}
@@ -476,23 +353,16 @@ func (k *Keeper) GetParams(ctx sdk.Context) types.Params {
 }
 
 // SetParams sets the total set of ibc-client parameters.
-func (k *Keeper) SetParams(ctx sdk.Context, params types.Params) {
-	store := k.storeService.OpenKVStore(ctx)
+func (k Keeper) SetParams(ctx sdk.Context, params types.Params) {
+	store := ctx.KVStore(k.storeKey)
 	bz := k.cdc.MustMarshal(&params)
-	if err := store.Set([]byte(types.ParamsKey), bz); err != nil {
-		panic(err)
-	}
+	store.Set([]byte(types.ParamsKey), bz)
 }
 
 // ScheduleIBCSoftwareUpgrade schedules an upgrade for the IBC client.
-func (k *Keeper) ScheduleIBCSoftwareUpgrade(ctx sdk.Context, plan upgradetypes.Plan, upgradedClientState exported.ClientState) error {
+func (k Keeper) ScheduleIBCSoftwareUpgrade(ctx sdk.Context, plan upgradetypes.Plan, upgradedClientState exported.ClientState) error {
 	// zero out any custom fields before setting
-	cs, ok := upgradedClientState.(*ibctm.ClientState)
-	if !ok {
-		return errorsmod.Wrapf(types.ErrInvalidClientType, "expected: %T, got: %T", &ibctm.ClientState{}, upgradedClientState)
-	}
-
-	cs = cs.ZeroCustomFields()
+	cs := upgradedClientState.ZeroCustomFields()
 	bz, err := types.MarshalClientState(k.cdc, cs)
 	if err != nil {
 		return errorsmod.Wrap(err, "could not marshal UpgradedClientState")

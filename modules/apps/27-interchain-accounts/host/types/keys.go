@@ -1,8 +1,6 @@
 package types
 
 import (
-	"slices"
-
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
@@ -20,13 +18,6 @@ const (
 	AllowAllHostMsgs = "*"
 )
 
-var (
-	// KeyHostEnabled is the store key for HostEnabled Params
-	KeyHostEnabled = []byte("HostEnabled")
-	// KeyAllowMessages is the store key for the AllowMessages Params
-	KeyAllowMessages = []byte("AllowMessages")
-)
-
 // ContainsMsgType returns true if the sdk.Msg TypeURL is present in allowMsgs, otherwise false
 func ContainsMsgType(allowMsgs []string, msg sdk.Msg) bool {
 	// check that wildcard * option for allowing all message types is the only string in the array, if so, return true
@@ -34,5 +25,11 @@ func ContainsMsgType(allowMsgs []string, msg sdk.Msg) bool {
 		return true
 	}
 
-	return slices.Contains(allowMsgs, sdk.MsgTypeURL(msg))
+	for _, v := range allowMsgs {
+		if v == sdk.MsgTypeURL(msg) {
+			return true
+		}
+	}
+
+	return false
 }

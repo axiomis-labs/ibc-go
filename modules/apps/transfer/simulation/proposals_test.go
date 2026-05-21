@@ -10,10 +10,10 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/address"
 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
 
-	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	cmtproto "github.com/cometbft/cometbft/api/cometbft/types/v1"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/simulation"
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/simulation"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 )
 
 func TestProposalMsgs(t *testing.T) {
@@ -26,7 +26,7 @@ func TestProposalMsgs(t *testing.T) {
 
 	// execute ProposalMsgs function
 	weightedProposalMsgs := simulation.ProposalMsgs()
-	require.Len(t, weightedProposalMsgs, 1)
+	require.Equal(t, len(weightedProposalMsgs), 1)
 
 	w0 := weightedProposalMsgs[0]
 
@@ -39,5 +39,5 @@ func TestProposalMsgs(t *testing.T) {
 	require.True(t, ok)
 
 	require.Equal(t, sdk.AccAddress(address.Module("gov")).String(), msgUpdateParams.Signer)
-	require.False(t, msgUpdateParams.Params.SendEnabled)
+	require.EqualValues(t, msgUpdateParams.Params.SendEnabled, false)
 }

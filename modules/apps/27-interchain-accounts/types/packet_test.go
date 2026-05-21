@@ -3,15 +3,15 @@ package types_test
 import (
 	"fmt"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-func (s *TypesTestSuite) TestValidateBasic() {
+func (suite *TypesTestSuite) TestValidateBasic() {
 	testCases := []struct {
 		name       string
 		packetData types.InterchainAccountPacketData
-		expErr     error
+		expPass    bool
 	}{
 		{
 			"success",
@@ -20,7 +20,7 @@ func (s *TypesTestSuite) TestValidateBasic() {
 				Data: []byte("data"),
 				Memo: "memo",
 			},
-			nil,
+			true,
 		},
 		{
 			"success, empty memo",
@@ -28,7 +28,7 @@ func (s *TypesTestSuite) TestValidateBasic() {
 				Type: types.EXECUTE_TX,
 				Data: []byte("data"),
 			},
-			nil,
+			true,
 		},
 		{
 			"type unspecified",
@@ -37,7 +37,7 @@ func (s *TypesTestSuite) TestValidateBasic() {
 				Data: []byte("data"),
 				Memo: "memo",
 			},
-			types.ErrInvalidOutgoingData,
+			false,
 		},
 		{
 			"empty data",
@@ -46,7 +46,7 @@ func (s *TypesTestSuite) TestValidateBasic() {
 				Data: []byte{},
 				Memo: "memo",
 			},
-			types.ErrInvalidOutgoingData,
+			false,
 		},
 		{
 			"nil data",
@@ -55,7 +55,7 @@ func (s *TypesTestSuite) TestValidateBasic() {
 				Data: nil,
 				Memo: "memo",
 			},
-			types.ErrInvalidOutgoingData,
+			false,
 		},
 		{
 			"memo too large",
@@ -64,27 +64,27 @@ func (s *TypesTestSuite) TestValidateBasic() {
 				Data: []byte("data"),
 				Memo: ibctesting.GenerateString(types.MaxMemoCharLength + 1),
 			},
-			types.ErrInvalidOutgoingData,
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
 			err := tc.packetData.ValidateBasic()
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
+			if tc.expPass {
+				suite.Require().NoError(err)
 			} else {
-				s.Require().Error(err)
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *TypesTestSuite) TestGetPacketSender() {
+func (suite *TypesTestSuite) TestGetPacketSender() {
 	testCases := []struct {
 		name      string
 		srcPortID string
@@ -108,18 +108,20 @@ func (s *TypesTestSuite) TestGetPacketSender() {
 	}
 
 	for _, tc := range testCases {
+		tc := tc
+
 		packetData := types.InterchainAccountPacketData{}
-		s.Require().Equal(tc.expSender, packetData.GetPacketSender(tc.srcPortID))
+		suite.Require().Equal(tc.expSender, packetData.GetPacketSender(tc.srcPortID))
 	}
 }
 
-func (s *TypesTestSuite) TestPacketDataProvider() {
+func (suite *TypesTestSuite) TestPacketDataProvider() {
 	expCallbackAddr := ibctesting.TestAccAddress
 
 	testCases := []struct {
 		name          string
 		packetData    types.InterchainAccountPacketData
-		expCustomData any
+		expCustomData interface{}
 	}{
 		{
 			"success: src_callback key in memo",
@@ -128,7 +130,7 @@ func (s *TypesTestSuite) TestPacketDataProvider() {
 				Data: []byte("data"),
 				Memo: fmt.Sprintf(`{"src_callback": {"address": "%s"}}`, expCallbackAddr),
 			},
-			map[string]any{
+			map[string]interface{}{
 				"address": expCallbackAddr,
 			},
 		},
@@ -139,13 +141,13 @@ func (s *TypesTestSuite) TestPacketDataProvider() {
 				Data: []byte("data"),
 				Memo: fmt.Sprintf(`{"src_callback": {"address": "%s", "gas_limit": "200000"}}`, expCallbackAddr),
 			},
-			map[string]any{
+			map[string]interface{}{
 				"address":   expCallbackAddr,
 				"gas_limit": "200000",
 			},
 		},
 		{
-			"success: src_callback has string value",
+			"success: src_callback has string valu",
 			types.InterchainAccountPacketData{
 				Type: types.EXECUTE_TX,
 				Data: []byte("data"),
@@ -174,12 +176,14 @@ func (s *TypesTestSuite) TestPacketDataProvider() {
 	}
 
 	for _, tc := range testCases {
+		tc := tc
+
 		customData := tc.packetData.GetCustomPacketData("src_callback")
-		s.Require().Equal(tc.expCustomData, customData)
+		suite.Require().Equal(tc.expCustomData, customData)
 	}
 }
 
-func (s *TypesTestSuite) TestPacketDataUnmarshalerInterface() {
+func (suite *TypesTestSuite) TestPacketDataUnmarshalerInterface() {
 	expPacketData := types.InterchainAccountPacketData{
 		Type: types.EXECUTE_TX,
 		Data: []byte("data"),
@@ -188,14 +192,14 @@ func (s *TypesTestSuite) TestPacketDataUnmarshalerInterface() {
 
 	var packetData types.InterchainAccountPacketData
 	err := packetData.UnmarshalJSON(expPacketData.GetBytes())
-	s.Require().NoError(err)
-	s.Require().Equal(expPacketData, packetData)
+	suite.Require().NoError(err)
+	suite.Require().Equal(expPacketData, packetData)
 
 	// test invalid packet data
 	invalidPacketDataBytes := []byte("invalid packet data")
 
 	var invalidPacketData types.InterchainAccountPacketData
 	err = packetData.UnmarshalJSON(invalidPacketDataBytes)
-	s.Require().Error(err)
-	s.Require().Equal(types.InterchainAccountPacketData{}, invalidPacketData)
+	suite.Require().Error(err)
+	suite.Require().Equal(types.InterchainAccountPacketData{}, invalidPacketData)
 }

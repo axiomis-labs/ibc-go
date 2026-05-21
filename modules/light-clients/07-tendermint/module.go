@@ -24,12 +24,6 @@ var (
 // a no-op.
 type AppModuleBasic struct{}
 
-// IsOnePerModuleType implements the depinject.OnePerModuleType interface.
-func (AppModuleBasic) IsOnePerModuleType() {}
-
-// IsAppModule implements the appmodule.AppModule interface.
-func (AppModuleBasic) IsAppModule() {}
-
 // Name returns the tendermint module name.
 func (AppModuleBasic) Name() string {
 	return ModuleName
@@ -55,7 +49,7 @@ func (AppModuleBasic) DefaultGenesis(cdc codec.JSONCodec) json.RawMessage {
 	return nil
 }
 
-// ValidateGenesis performs a no-op. Genesis is not supported for the tendermint light client.
+// ValidateGenesis performs a no-op. Genesis is not supported for the tendermint light cilent.
 func (AppModuleBasic) ValidateGenesis(cdc codec.JSONCodec, config client.TxEncodingConfig, bz json.RawMessage) error {
 	return nil
 }
@@ -76,12 +70,9 @@ func (AppModuleBasic) GetQueryCmd() *cobra.Command {
 // AppModule is the application module for the Tendermint client module
 type AppModule struct {
 	AppModuleBasic
-	lightClientModule LightClientModule
 }
 
 // NewAppModule creates a new Tendermint client module
-func NewAppModule(lightClientModule LightClientModule) AppModule {
-	return AppModule{
-		lightClientModule: lightClientModule,
-	}
+func NewAppModule() AppModule {
+	return AppModule{}
 }

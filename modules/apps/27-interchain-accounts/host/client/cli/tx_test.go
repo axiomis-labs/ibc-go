@@ -1,4 +1,4 @@
-package cli_test
+package cli
 
 import (
 	"fmt"
@@ -12,8 +12,7 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/host/client/cli"
-	icatypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/types"
+	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
 )
 
 const msgDelegateMessage = `{
@@ -105,6 +104,7 @@ func TestGeneratePacketData(t *testing.T) {
 	encodings := []string{icatypes.EncodingProtobuf, icatypes.EncodingProto3JSON}
 	for _, encoding := range encodings {
 		for _, tc := range tests {
+			tc := tc
 			ir := codectypes.NewInterfaceRegistry()
 			if tc.registerInterfaceFn != nil {
 				tc.registerInterfaceFn(ir)
@@ -113,7 +113,7 @@ func TestGeneratePacketData(t *testing.T) {
 			cdc := codec.NewProtoCodec(ir)
 
 			t.Run(fmt.Sprintf("%s with %s encoding", tc.name, encoding), func(t *testing.T) {
-				bz, err := cli.GeneratePacketData(cdc, []byte(tc.message), tc.memo, encoding)
+				bz, err := generatePacketData(cdc, []byte(tc.message), tc.memo, encoding)
 
 				if tc.expectedPass {
 					require.NoError(t, err)
@@ -144,9 +144,7 @@ func TestGeneratePacketData(t *testing.T) {
 	}
 }
 
-func assertMsgBankSend(t *testing.T, msg sdk.Msg) {
-	t.Helper()
-
+func assertMsgBankSend(t *testing.T, msg sdk.Msg) { //nolint:thelper
 	bankSendMsg, ok := msg.(*banktypes.MsgSend)
 	require.True(t, ok)
 	require.Equal(t, "cosmos15ccshhmp0gsx29qpqq6g4zmltnnvgmyu9ueuadh9y2nc5zj0szls5gtddz", bankSendMsg.FromAddress)
@@ -155,9 +153,7 @@ func assertMsgBankSend(t *testing.T, msg sdk.Msg) {
 	require.Equal(t, uint64(1000), bankSendMsg.Amount[0].Amount.Uint64())
 }
 
-func assertMsgDelegate(t *testing.T, msg sdk.Msg) {
-	t.Helper()
-
+func assertMsgDelegate(t *testing.T, msg sdk.Msg) { //nolint:thelper
 	msgDelegate, ok := msg.(*stakingtypes.MsgDelegate)
 	require.True(t, ok)
 	require.Equal(t, "cosmos15ccshhmp0gsx29qpqq6g4zmltnnvgmyu9ueuadh9y2nc5zj0szls5gtddz", msgDelegate.DelegatorAddress)

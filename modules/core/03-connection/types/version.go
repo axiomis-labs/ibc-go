@@ -27,11 +27,6 @@ var (
 	allowNilFeatureSet = map[string]bool{
 		DefaultIBCVersionIdentifier: false,
 	}
-
-	// MaxVersionsLength is the maximum number of versions that can be supported
-	MaxCounterpartyVersionsLength = 100
-	// MaxFeaturesLength is the maximum number of features that can be supported
-	MaxFeaturesLength = 100
 )
 
 // NewVersion returns a new instance of Version.
@@ -43,13 +38,13 @@ func NewVersion(identifier string, features []string) *Version {
 }
 
 // GetIdentifier implements the VersionI interface
-func (v Version) GetIdentifier() string {
-	return v.Identifier
+func (version Version) GetIdentifier() string {
+	return version.Identifier
 }
 
 // GetFeatures implements the VersionI interface
-func (v Version) GetFeatures() []string {
-	return v.Features
+func (version Version) GetFeatures() []string {
+	return version.Features
 }
 
 // ValidateVersion does basic validation of the version identifier and
@@ -60,9 +55,6 @@ func ValidateVersion(version *Version) error {
 	}
 	if strings.TrimSpace(version.Identifier) == "" {
 		return errorsmod.Wrap(ErrInvalidVersion, "version identifier cannot be blank")
-	}
-	if len(version.Features) > MaxFeaturesLength {
-		return errorsmod.Wrapf(ErrInvalidVersion, "features length must not exceed %d items", MaxFeaturesLength)
 	}
 	for i, feature := range version.Features {
 		if strings.TrimSpace(feature) == "" {
@@ -77,11 +69,11 @@ func ValidateVersion(version *Version) error {
 // proposed version is supported by this chain. If the feature set is
 // empty it verifies that this is allowed for the specified version
 // identifier.
-func (v Version) VerifyProposedVersion(proposedVersion *Version) error {
-	if proposedVersion.GetIdentifier() != v.GetIdentifier() {
+func (version Version) VerifyProposedVersion(proposedVersion *Version) error {
+	if proposedVersion.GetIdentifier() != version.GetIdentifier() {
 		return errorsmod.Wrapf(
 			ErrVersionNegotiationFailed,
-			"proposed version identifier does not equal supported version identifier (%s != %s)", proposedVersion.GetIdentifier(), v.GetIdentifier(),
+			"proposed version identifier does not equal supported version identifier (%s != %s)", proposedVersion.GetIdentifier(), version.GetIdentifier(),
 		)
 	}
 
@@ -93,10 +85,10 @@ func (v Version) VerifyProposedVersion(proposedVersion *Version) error {
 	}
 
 	for _, proposedFeature := range proposedVersion.GetFeatures() {
-		if !slices.Contains(v.GetFeatures(), proposedFeature) {
+		if !slices.Contains(version.GetFeatures(), proposedFeature) {
 			return errorsmod.Wrapf(
 				ErrVersionNegotiationFailed,
-				"proposed feature (%s) is not a supported feature set (%s)", proposedFeature, v.GetFeatures(),
+				"proposed feature (%s) is not a supported feature set (%s)", proposedFeature, version.GetFeatures(),
 			)
 		}
 	}
@@ -181,8 +173,7 @@ func PickVersion(supportedVersions, counterpartyVersions []*Version) (*Version, 
 // and the counterparty feature set. This is done by iterating over all the
 // features in the source version and seeing if they exist in the feature
 // set for the counterparty version.
-func GetFeatureSetIntersection(sourceFeatureSet, counterpartyFeatureSet []string) []string {
-	var featureSet []string
+func GetFeatureSetIntersection(sourceFeatureSet, counterpartyFeatureSet []string) (featureSet []string) {
 	for _, feature := range sourceFeatureSet {
 		if slices.Contains(counterpartyFeatureSet, feature) {
 			featureSet = append(featureSet, feature)

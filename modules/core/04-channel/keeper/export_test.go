@@ -7,15 +7,30 @@ package keeper
 import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
 )
 
-// SetRecvStartSequence is a wrapper around setRecvStartSequence to allow the function to be directly called in tests.
-func (k *Keeper) SetRecvStartSequence(ctx sdk.Context, portID, channelID string, sequence uint64) {
-	k.setRecvStartSequence(ctx, portID, channelID, sequence)
+// StartFlushing is a wrapper around startFlushing to allow the function to be directly called in tests.
+func (k Keeper) StartFlushing(ctx sdk.Context, portID, channelID string, upgrade *types.Upgrade) error {
+	return k.startFlushing(ctx, portID, channelID, upgrade)
 }
 
-// TimeoutExecuted is a wrapper around timeoutExecuted to allow the function to be directly called in tests.
-func (k *Keeper) TimeoutExecuted(ctx sdk.Context, channel types.Channel, packet types.Packet) error {
-	return k.timeoutExecuted(ctx, channel, packet)
+// ValidateSelfUpgradeFields is a wrapper around validateSelfUpgradeFields to allow the function to be directly called in tests.
+func (k Keeper) ValidateSelfUpgradeFields(ctx sdk.Context, proposedUpgrade types.UpgradeFields, currentChannel types.Channel) error {
+	return k.validateSelfUpgradeFields(ctx, proposedUpgrade, currentChannel)
+}
+
+// CheckForUpgradeCompatibility is a wrapper around checkForUpgradeCompatibility to allow the function to be directly called in tests.
+func (k Keeper) CheckForUpgradeCompatibility(ctx sdk.Context, upgradeFields, counterpartyUpgradeFields types.UpgradeFields) error {
+	return k.checkForUpgradeCompatibility(ctx, upgradeFields, counterpartyUpgradeFields)
+}
+
+// SetUpgradeErrorReceipt is a wrapper around setUpgradeErrorReceipt to allow the function to be directly called in tests.
+func (k Keeper) SetUpgradeErrorReceipt(ctx sdk.Context, portID, channelID string, errorReceipt types.ErrorReceipt) {
+	k.setUpgradeErrorReceipt(ctx, portID, channelID, errorReceipt)
+}
+
+// SetRecvStartSequence is a wrapper around setRecvStartSequence to allow the function to be directly called in tests.
+func (k Keeper) SetRecvStartSequence(ctx sdk.Context, portID, channelID string, sequence uint64) {
+	k.setRecvStartSequence(ctx, portID, channelID, sequence)
 }

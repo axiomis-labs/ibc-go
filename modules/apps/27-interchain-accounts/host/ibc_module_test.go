@@ -1,8 +1,7 @@
 package host_test
 
 import (
-	"errors"
-	"strconv"
+	"fmt"
 	"testing"
 
 	"github.com/cosmos/gogoproto/proto"
@@ -14,14 +13,17 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 
-	icahost "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/host"
-	"github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/host/types"
-	icatypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/types"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
+	icahost "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/host"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/host/types"
+	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	feetypes "github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 var (
@@ -55,18 +57,18 @@ func TestICATestSuite(t *testing.T) {
 	testifysuite.Run(t, new(InterchainAccountsTestSuite))
 }
 
-func (s *InterchainAccountsTestSuite) SetupTest() {
-	s.coordinator = ibctesting.NewCoordinator(s.T(), 2)
-	s.chainA = s.coordinator.GetChain(ibctesting.GetChainID(1))
-	s.chainB = s.coordinator.GetChain(ibctesting.GetChainID(2))
+func (suite *InterchainAccountsTestSuite) SetupTest() {
+	suite.coordinator = ibctesting.NewCoordinator(suite.T(), 2)
+	suite.chainA = suite.coordinator.GetChain(ibctesting.GetChainID(1))
+	suite.chainB = suite.coordinator.GetChain(ibctesting.GetChainID(2))
 }
 
-func NewICAPath(chainA, chainB *ibctesting.TestChain, ordering channeltypes.Order) *ibctesting.Path {
+func NewICAPath(chainA, chainB *ibctesting.TestChain) *ibctesting.Path {
 	path := ibctesting.NewPath(chainA, chainB)
 	path.EndpointA.ChannelConfig.PortID = icatypes.HostPortID
 	path.EndpointB.ChannelConfig.PortID = icatypes.HostPortID
-	path.EndpointA.ChannelConfig.Order = ordering
-	path.EndpointB.ChannelConfig.Order = ordering
+	path.EndpointA.ChannelConfig.Order = channeltypes.ORDERED
+	path.EndpointB.ChannelConfig.Order = channeltypes.ORDERED
 	path.EndpointA.ChannelConfig.Version = TestVersion
 	path.EndpointB.ChannelConfig.Version = TestVersion
 
@@ -81,7 +83,7 @@ func RegisterInterchainAccount(endpoint *ibctesting.Endpoint, owner string) erro
 
 	channelSequence := endpoint.Chain.App.GetIBCKeeper().ChannelKeeper.GetNextChannelSequence(endpoint.Chain.GetContext())
 
-	if err := endpoint.Chain.GetSimApp().ICAControllerKeeper.RegisterInterchainAccount(endpoint.Chain.GetContext(), endpoint.ConnectionID, owner, endpoint.ChannelConfig.Version, endpoint.ChannelConfig.Order); err != nil {
+	if err := endpoint.Chain.GetSimApp().ICAControllerKeeper.RegisterInterchainAccountWithOrdering(endpoint.Chain.GetContext(), endpoint.ConnectionID, owner, endpoint.ChannelConfig.Version, channeltypes.ORDERED); err != nil {
 		return err
 	}
 
@@ -112,44 +114,22 @@ func SetupICAPath(path *ibctesting.Path, owner string) error {
 	return path.EndpointB.ChanOpenConfirm()
 }
 
-func (s *InterchainAccountsTestSuite) TestSetICS4Wrapper() {
-	s.SetupTest() // reset
-
-	module := icahost.NewIBCModule(s.chainB.GetSimApp().ICAHostKeeper)
-
-	s.Require().Panics(func() {
-		module.SetICS4Wrapper(nil)
-	}, "ICS4Wrapper should not be nil")
-
-	// set ICS4Wrapper
-	s.Require().NotPanics(func() {
-		module.SetICS4Wrapper(s.chainB.GetSimApp().IBCKeeper.ChannelKeeper)
-	})
-
-	// verify ICS4Wrapper is set
-	ics4Wrapper := s.chainB.GetSimApp().ICAHostKeeper.GetICS4Wrapper()
-	s.Require().NotNil(ics4Wrapper)
-	s.Require().Equal(s.chainB.GetSimApp().IBCKeeper.ChannelKeeper, ics4Wrapper)
-}
-
 // Test initiating a ChanOpenInit using the host chain instead of the controller chain
 // ChainA is the controller chain. ChainB is the host chain
-func (s *InterchainAccountsTestSuite) TestChanOpenInit() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		s.SetupTest() // reset
-		path := NewICAPath(s.chainA, s.chainB, ordering)
-		path.SetupConnections()
+func (suite *InterchainAccountsTestSuite) TestChanOpenInit() {
+	suite.SetupTest() // reset
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
 
-		// use chainB (host) for ChanOpenInit
-		msg := channeltypes.NewMsgChannelOpenInit(path.EndpointB.ChannelConfig.PortID, icatypes.Version, ordering, []string{path.EndpointB.ConnectionID}, path.EndpointA.ChannelConfig.PortID, icatypes.ModuleName)
-		handler := s.chainB.GetSimApp().MsgServiceRouter().Handler(msg)
-		_, err := handler(s.chainB.GetContext(), msg)
+	// use chainB (host) for ChanOpenInit
+	msg := channeltypes.NewMsgChannelOpenInit(path.EndpointB.ChannelConfig.PortID, icatypes.Version, channeltypes.ORDERED, []string{path.EndpointB.ConnectionID}, path.EndpointA.ChannelConfig.PortID, icatypes.ModuleName)
+	handler := suite.chainB.GetSimApp().MsgServiceRouter().Handler(msg)
+	_, err := handler(suite.chainB.GetContext(), msg)
 
-		s.Require().Error(err)
-	}
+	suite.Require().Error(err)
 }
 
-func (s *InterchainAccountsTestSuite) TestOnChanOpenTry() {
+func (suite *InterchainAccountsTestSuite) TestOnChanOpenTry() {
 	var (
 		path    *ibctesting.Path
 		channel *channeltypes.Channel
@@ -158,617 +138,726 @@ func (s *InterchainAccountsTestSuite) TestOnChanOpenTry() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
-			"success", func() {}, nil,
+			"success w/ ORDERED channel", func() {}, true,
+		},
+		{
+			"success w/ UNORDERED channel", func() {
+				channel.Ordering = channeltypes.UNORDERED
+			}, true,
 		},
 		{
 			"account address generation is block dependent", func() {
-				icaHostAccount := icatypes.GenerateAddress(s.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
-				err := s.chainB.GetSimApp().BankKeeper.SendCoins(s.chainB.GetContext(), s.chainB.SenderAccount.GetAddress(), icaHostAccount, sdk.Coins{sdk.NewCoin("stake", sdkmath.NewInt(1))})
-				s.Require().NoError(err)
-				s.Require().True(s.chainB.GetSimApp().AccountKeeper.HasAccount(s.chainB.GetContext(), icaHostAccount))
+				icaHostAccount := icatypes.GenerateAddress(suite.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
+				err := suite.chainB.GetSimApp().BankKeeper.SendCoins(suite.chainB.GetContext(), suite.chainB.SenderAccount.GetAddress(), icaHostAccount, sdk.Coins{sdk.NewCoin("stake", sdkmath.NewInt(1))})
+				suite.Require().NoError(err)
+				suite.Require().True(suite.chainB.GetSimApp().AccountKeeper.HasAccount(suite.chainB.GetContext(), icaHostAccount))
 
 				// ensure account registration is simulated in a separate block
-				s.chainB.NextBlock()
-			}, nil,
+				suite.chainB.NextBlock()
+			}, true,
+		},
+		{
+			"host submodule disabled", func() {
+				suite.chainB.GetSimApp().ICAHostKeeper.SetParams(suite.chainB.GetContext(), types.NewParams(false, []string{}))
+			}, false,
 		},
 		{
 			"success: ICA auth module callback returns error", func() {
 				// mock module callback should not be called on host side
-				s.chainB.GetSimApp().ICAAuthModule.IBCApp.OnChanOpenTry = func(ctx sdk.Context, order channeltypes.Order, connectionHops []string,
-					portID, channelID string,
+				suite.chainB.GetSimApp().ICAAuthModule.IBCApp.OnChanOpenTry = func(ctx sdk.Context, order channeltypes.Order, connectionHops []string,
+					portID, channelID string, chanCap *capabilitytypes.Capability,
 					counterparty channeltypes.Counterparty, counterpartyVersion string,
 				) (string, error) {
-					return "", errors.New("mock ica auth fails")
+					return "", fmt.Errorf("mock ica auth fails")
 				}
-			}, nil,
-		},
-		{
-			"host submodule disabled", func() {
-				s.chainB.GetSimApp().ICAHostKeeper.SetParams(s.chainB.GetContext(), types.NewParams(false, []string{}))
-			}, types.ErrHostSubModuleDisabled,
+			}, true,
 		},
 	}
 
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		for _, tc := range testCases {
-			s.Run(tc.name, func() {
-				s.SetupTest() // reset
+	for _, tc := range testCases {
+		tc := tc
 
-				path = NewICAPath(s.chainA, s.chainB, ordering)
-				path.SetupConnections()
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-				err := RegisterInterchainAccount(path.EndpointA, TestOwnerAddress)
-				s.Require().NoError(err)
-				path.EndpointB.ChannelID = ibctesting.FirstChannelID
+			path = NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 
-				// default values
-				counterparty := channeltypes.NewCounterparty(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID)
-				channel = &channeltypes.Channel{
-					State:          channeltypes.TRYOPEN,
-					Ordering:       ordering,
-					Counterparty:   counterparty,
-					ConnectionHops: []string{path.EndpointB.ConnectionID},
-					Version:        path.EndpointB.ChannelConfig.Version,
-				}
+			err := RegisterInterchainAccount(path.EndpointA, TestOwnerAddress)
+			suite.Require().NoError(err)
+			path.EndpointB.ChannelID = ibctesting.FirstChannelID
 
-				tc.malleate()
+			// default values
+			counterparty := channeltypes.NewCounterparty(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID)
+			channel = &channeltypes.Channel{
+				State:          channeltypes.TRYOPEN,
+				Ordering:       channeltypes.ORDERED,
+				Counterparty:   counterparty,
+				ConnectionHops: []string{path.EndpointB.ConnectionID},
+				Version:        path.EndpointB.ChannelConfig.Version,
+			}
 
-				// ensure channel on chainB is set in state
-				s.chainB.GetSimApp().IBCKeeper.ChannelKeeper.SetChannel(s.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, *channel)
+			tc.malleate()
 
-				cbs, ok := s.chainB.App.GetIBCKeeper().PortKeeper.Route(path.EndpointB.ChannelConfig.PortID)
-				s.Require().True(ok)
+			// ensure channel on chainB is set in state
+			suite.chainB.GetSimApp().IBCKeeper.ChannelKeeper.SetChannel(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, *channel)
 
-				version, err := cbs.OnChanOpenTry(s.chainB.GetContext(), channel.Ordering, channel.ConnectionHops,
-					path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, channel.Counterparty, path.EndpointA.ChannelConfig.Version,
-				)
+			module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID)
+			suite.Require().NoError(err)
 
-				if tc.expErr == nil {
-					s.Require().NoError(err)
+			chanCap, err := suite.chainB.App.GetScopedIBCKeeper().NewCapability(suite.chainB.GetContext(), host.ChannelCapabilityPath(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID))
+			suite.Require().NoError(err)
 
-					addr, exists := s.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(s.chainB.GetContext(), path.EndpointB.ConnectionID, counterparty.PortId)
-					s.Require().True(exists)
-					s.Require().NotNil(addr)
-				} else {
-					s.Require().ErrorIs(err, tc.expErr)
-					s.Require().Empty(version)
-				}
-			})
-		}
+			cbs, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
+
+			version, err := cbs.OnChanOpenTry(suite.chainB.GetContext(), channel.Ordering, channel.GetConnectionHops(),
+				path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, chanCap, channel.Counterparty, path.EndpointA.ChannelConfig.Version,
+			)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+
+				addr, exists := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(suite.chainB.GetContext(), path.EndpointB.ConnectionID, counterparty.PortId)
+				suite.Require().True(exists)
+				suite.Require().NotNil(addr)
+			} else {
+				suite.Require().Error(err)
+				suite.Require().Equal("", version)
+			}
+		})
 	}
 }
 
 // Test initiating a ChanOpenAck using the host chain instead of the controller chain
 // ChainA is the controller chain. ChainB is the host chain
-func (s *InterchainAccountsTestSuite) TestChanOpenAck() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		s.SetupTest() // reset
-		path := NewICAPath(s.chainA, s.chainB, ordering)
-		path.SetupConnections()
+func (suite *InterchainAccountsTestSuite) TestChanOpenAck() {
+	suite.SetupTest() // reset
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
 
-		err := RegisterInterchainAccount(path.EndpointA, TestOwnerAddress)
-		s.Require().NoError(err)
+	err := RegisterInterchainAccount(path.EndpointA, TestOwnerAddress)
+	suite.Require().NoError(err)
 
-		err = path.EndpointB.ChanOpenTry()
-		s.Require().NoError(err)
+	err = path.EndpointB.ChanOpenTry()
+	suite.Require().NoError(err)
 
-		// chainA maliciously sets channel to TRYOPEN
-		channel := channeltypes.NewChannel(channeltypes.TRYOPEN, channeltypes.ORDERED, channeltypes.NewCounterparty(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID), []string{path.EndpointA.ConnectionID}, TestVersion)
-		s.chainA.GetSimApp().GetIBCKeeper().ChannelKeeper.SetChannel(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, channel)
+	// chainA maliciously sets channel to TRYOPEN
+	channel := channeltypes.NewChannel(channeltypes.TRYOPEN, channeltypes.ORDERED, channeltypes.NewCounterparty(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID), []string{path.EndpointA.ConnectionID}, TestVersion)
+	suite.chainA.GetSimApp().GetIBCKeeper().ChannelKeeper.SetChannel(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, channel)
 
-		// commit state changes so proof can be created
-		s.chainA.NextBlock()
+	// commit state changes so proof can be created
+	suite.chainA.NextBlock()
 
-		err = path.EndpointB.UpdateClient()
-		s.Require().NoError(err)
+	err = path.EndpointB.UpdateClient()
+	suite.Require().NoError(err)
 
-		// query proof from ChainA
-		channelKey := host.ChannelKey(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID)
-		tryProof, proofHeight := path.EndpointA.Chain.QueryProof(channelKey)
+	// query proof from ChainA
+	channelKey := host.ChannelKey(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID)
+	tryProof, proofHeight := path.EndpointA.Chain.QueryProof(channelKey)
 
-		// use chainB (host) for ChanOpenAck
-		msg := channeltypes.NewMsgChannelOpenAck(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, path.EndpointA.ChannelID, TestVersion, tryProof, proofHeight, icatypes.ModuleName)
-		handler := s.chainB.GetSimApp().MsgServiceRouter().Handler(msg)
-		_, err = handler(s.chainB.GetContext(), msg)
+	// use chainB (host) for ChanOpenAck
+	msg := channeltypes.NewMsgChannelOpenAck(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, path.EndpointA.ChannelID, TestVersion, tryProof, proofHeight, icatypes.ModuleName)
+	handler := suite.chainB.GetSimApp().MsgServiceRouter().Handler(msg)
+	_, err = handler(suite.chainB.GetContext(), msg)
 
-		s.Require().Error(err)
-	}
+	suite.Require().Error(err)
 }
 
-func (s *InterchainAccountsTestSuite) TestOnChanOpenConfirm() {
+func (suite *InterchainAccountsTestSuite) TestOnChanOpenConfirm() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
-			"success", func() {}, nil,
+			"success", func() {}, true,
+		},
+		{
+			"host submodule disabled", func() {
+				suite.chainB.GetSimApp().ICAHostKeeper.SetParams(suite.chainB.GetContext(), types.NewParams(false, []string{}))
+			}, false,
 		},
 		{
 			"success: ICA auth module callback returns error", func() {
 				// mock module callback should not be called on host side
-				s.chainB.GetSimApp().ICAAuthModule.IBCApp.OnChanOpenConfirm = func(
+				suite.chainB.GetSimApp().ICAAuthModule.IBCApp.OnChanOpenConfirm = func(
 					ctx sdk.Context, portID, channelID string,
 				) error {
-					return errors.New("mock ica auth fails")
+					return fmt.Errorf("mock ica auth fails")
 				}
-			}, nil,
-		},
-		{
-			"host submodule disabled", func() {
-				s.chainB.GetSimApp().ICAHostKeeper.SetParams(s.chainB.GetContext(), types.NewParams(false, []string{}))
-			}, types.ErrHostSubModuleDisabled,
+			}, true,
 		},
 	}
 
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		for _, tc := range testCases {
-			s.Run(tc.name, func() {
-				s.SetupTest()
-				path := NewICAPath(s.chainA, s.chainB, ordering)
-				path.SetupConnections()
+	for _, tc := range testCases {
+		tc := tc
 
-				err := RegisterInterchainAccount(path.EndpointA, TestOwnerAddress)
-				s.Require().NoError(err)
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
+			path := NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 
-				err = path.EndpointB.ChanOpenTry()
-				s.Require().NoError(err)
+			err := RegisterInterchainAccount(path.EndpointA, TestOwnerAddress)
+			suite.Require().NoError(err)
 
-				err = path.EndpointA.ChanOpenAck()
-				s.Require().NoError(err)
+			err = path.EndpointB.ChanOpenTry()
+			suite.Require().NoError(err)
 
-				tc.malleate()
+			err = path.EndpointA.ChanOpenAck()
+			suite.Require().NoError(err)
 
-				cbs, ok := s.chainB.App.GetIBCKeeper().PortKeeper.Route(path.EndpointB.ChannelConfig.PortID)
-				s.Require().True(ok)
+			tc.malleate()
 
-				err = cbs.OnChanOpenConfirm(s.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID)
+			module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID)
+			suite.Require().NoError(err)
 
-				if tc.expErr == nil {
-					s.Require().NoError(err)
-				} else {
-					s.Require().ErrorIs(err, tc.expErr)
-				}
-			})
-		}
+			cbs, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
+
+			err = cbs.OnChanOpenConfirm(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
 	}
 }
 
 // OnChanCloseInit on host (chainB)
-func (s *InterchainAccountsTestSuite) TestOnChanCloseInit() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		s.SetupTest() // reset
+func (suite *InterchainAccountsTestSuite) TestOnChanCloseInit() {
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
 
-		path := NewICAPath(s.chainA, s.chainB, ordering)
-		path.SetupConnections()
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
 
-		err := SetupICAPath(path, TestOwnerAddress)
-		s.Require().NoError(err)
+	module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID)
+	suite.Require().NoError(err)
 
-		cbs, ok := s.chainB.App.GetIBCKeeper().PortKeeper.Route(path.EndpointB.ChannelConfig.PortID)
-		s.Require().True(ok)
+	cbs, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+	suite.Require().True(ok)
 
-		err = cbs.OnChanCloseInit(
-			s.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID,
-		)
+	err = cbs.OnChanCloseInit(
+		suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID,
+	)
 
-		s.Require().Error(err)
-	}
+	suite.Require().Error(err)
 }
 
-func (s *InterchainAccountsTestSuite) TestOnChanCloseConfirm() {
+func (suite *InterchainAccountsTestSuite) TestOnChanCloseConfirm() {
 	var path *ibctesting.Path
 
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
-			"success", func() {}, nil,
+			"success", func() {}, true,
 		},
 	}
 
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		for _, tc := range testCases {
-			s.Run(tc.name, func() {
-				s.SetupTest() // reset
+	for _, tc := range testCases {
+		tc := tc
 
-				path = NewICAPath(s.chainA, s.chainB, ordering)
-				path.SetupConnections()
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-				err := SetupICAPath(path, TestOwnerAddress)
-				s.Require().NoError(err)
+			path = NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 
-				tc.malleate() // malleate mutates test data
+			err := SetupICAPath(path, TestOwnerAddress)
+			suite.Require().NoError(err)
 
-				cbs, ok := s.chainB.App.GetIBCKeeper().PortKeeper.Route(path.EndpointB.ChannelConfig.PortID)
-				s.Require().True(ok)
+			tc.malleate() // malleate mutates test data
+			module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID)
+			suite.Require().NoError(err)
 
-				err = cbs.OnChanCloseConfirm(
-					s.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID)
+			cbs, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
 
-				if tc.expErr == nil {
-					s.Require().NoError(err)
-				} else {
-					s.Require().ErrorIs(err, tc.expErr)
-				}
-			})
-		}
+			err = cbs.OnChanCloseConfirm(
+				suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
 	}
 }
 
-func (s *InterchainAccountsTestSuite) TestOnRecvPacket() {
+func (suite *InterchainAccountsTestSuite) TestOnRecvPacket() {
 	var packetData []byte
 	testCases := []struct {
 		name          string
 		malleate      func()
 		expAckSuccess bool
-		eventErrorMsg string
 	}{
 		{
-			"success", func() {}, true, "",
+			"success", func() {}, true,
 		},
 		{
 			"host submodule disabled", func() {
-				s.chainB.GetSimApp().ICAHostKeeper.SetParams(s.chainB.GetContext(), types.NewParams(false, []string{}))
+				suite.chainB.GetSimApp().ICAHostKeeper.SetParams(suite.chainB.GetContext(), types.NewParams(false, []string{}))
 			}, false,
-			types.ErrHostSubModuleDisabled.Error(),
 		},
 		{
 			"success with ICA auth module callback failure", func() {
-				s.chainB.GetSimApp().ICAAuthModule.IBCApp.OnRecvPacket = func(
-					ctx sdk.Context, channelVersion string, packet channeltypes.Packet, relayer sdk.AccAddress,
+				suite.chainB.GetSimApp().ICAAuthModule.IBCApp.OnRecvPacket = func(
+					ctx sdk.Context, packet channeltypes.Packet, relayer sdk.AccAddress,
 				) exported.Acknowledgement {
-					return channeltypes.NewErrorAcknowledgement(errors.New("failed OnRecvPacket mock callback"))
+					return channeltypes.NewErrorAcknowledgement(fmt.Errorf("failed OnRecvPacket mock callback"))
 				}
 			}, true,
-			"failed OnRecvPacket mock callback",
 		},
 		{
 			"ICA OnRecvPacket fails - cannot unmarshal packet data", func() {
 				packetData = []byte("invalid data")
 			}, false,
-			"cannot unmarshal ICS-27 interchain account packet data: invalid type",
 		},
 	}
 
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		for _, tc := range testCases {
-			s.Run(tc.name, func() {
-				s.SetupTest() // reset
+	for _, tc := range testCases {
+		tc := tc
 
-				path := NewICAPath(s.chainA, s.chainB, ordering)
-				path.SetupConnections()
-				err := SetupICAPath(path, TestOwnerAddress)
-				s.Require().NoError(err)
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-				// send 100stake to interchain account wallet
-				amount, _ := sdk.ParseCoinsNormalized("100stake")
-				interchainAccountAddr, _ := s.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(s.chainB.GetContext(), ibctesting.FirstConnectionID, path.EndpointA.ChannelConfig.PortID)
-				bankMsg := &banktypes.MsgSend{FromAddress: s.chainB.SenderAccount.GetAddress().String(), ToAddress: interchainAccountAddr, Amount: amount}
+			path := NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
+			err := SetupICAPath(path, TestOwnerAddress)
+			suite.Require().NoError(err)
 
-				_, err = s.chainB.SendMsgs(bankMsg)
-				s.Require().NoError(err)
+			// send 100stake to interchain account wallet
+			amount, _ := sdk.ParseCoinsNormalized("100stake")
+			interchainAccountAddr, _ := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(suite.chainB.GetContext(), ibctesting.FirstConnectionID, path.EndpointA.ChannelConfig.PortID)
+			bankMsg := &banktypes.MsgSend{FromAddress: suite.chainB.SenderAccount.GetAddress().String(), ToAddress: interchainAccountAddr, Amount: amount}
 
-				// build packet data
-				msg := &banktypes.MsgSend{
-					FromAddress: interchainAccountAddr,
-					ToAddress:   s.chainB.SenderAccount.GetAddress().String(),
-					Amount:      amount,
-				}
-				data, err := icatypes.SerializeCosmosTx(s.chainA.GetSimApp().AppCodec(), []proto.Message{msg}, icatypes.EncodingProtobuf)
-				s.Require().NoError(err)
+			_, err = suite.chainB.SendMsgs(bankMsg)
+			suite.Require().NoError(err)
 
-				icaPacketData := icatypes.InterchainAccountPacketData{
-					Type: icatypes.EXECUTE_TX,
-					Data: data,
-				}
-				packetData = icaPacketData.GetBytes()
+			// build packet data
+			msg := &banktypes.MsgSend{
+				FromAddress: interchainAccountAddr,
+				ToAddress:   suite.chainB.SenderAccount.GetAddress().String(),
+				Amount:      amount,
+			}
+			data, err := icatypes.SerializeCosmosTx(suite.chainA.GetSimApp().AppCodec(), []proto.Message{msg}, icatypes.EncodingProtobuf)
+			suite.Require().NoError(err)
 
-				// build expected ack
-				protoAny, err := codectypes.NewAnyWithValue(&banktypes.MsgSendResponse{})
-				s.Require().NoError(err)
+			icaPacketData := icatypes.InterchainAccountPacketData{
+				Type: icatypes.EXECUTE_TX,
+				Data: data,
+			}
+			packetData = icaPacketData.GetBytes()
 
-				expectedTxResponse, err := proto.Marshal(&sdk.TxMsgData{
-					MsgResponses: []*codectypes.Any{protoAny},
-				})
-				s.Require().NoError(err)
+			// build expected ack
+			protoAny, err := codectypes.NewAnyWithValue(&banktypes.MsgSendResponse{})
+			suite.Require().NoError(err)
 
-				expectedAck := channeltypes.NewResultAcknowledgement(expectedTxResponse)
-
-				params := types.NewParams(true, []string{sdk.MsgTypeURL(msg)})
-				s.chainB.GetSimApp().ICAHostKeeper.SetParams(s.chainB.GetContext(), params)
-
-				// malleate packetData for test cases
-				tc.malleate()
-
-				seq := uint64(1)
-				packet := channeltypes.NewPacket(packetData, seq, path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, clienttypes.NewHeight(0, 100), 0)
-
-				tc.malleate()
-
-				cbs, ok := s.chainB.App.GetIBCKeeper().PortKeeper.Route(path.EndpointB.ChannelConfig.PortID)
-				s.Require().True(ok)
-
-				ctx := s.chainB.GetContext()
-				ack := cbs.OnRecvPacket(ctx, path.EndpointB.GetChannel().Version, packet, nil)
-
-				expectedAttributes := []sdk.Attribute{
-					sdk.NewAttribute(sdk.AttributeKeyModule, icatypes.ModuleName),
-					sdk.NewAttribute(icatypes.AttributeKeyHostChannelID, packet.GetDestChannel()),
-					sdk.NewAttribute(icatypes.AttributeKeyAckSuccess, strconv.FormatBool(ack.Success())),
-				}
-
-				if tc.expAckSuccess {
-					s.Require().True(ack.Success())
-					s.Require().Equal(expectedAck, ack)
-
-					expectedEvents := sdk.Events{
-						sdk.NewEvent(
-							icatypes.EventTypePacket,
-							expectedAttributes...,
-						),
-					}.ToABCIEvents()
-
-					expectedEvents = sdk.MarkEventsToIndex(expectedEvents, map[string]struct{}{})
-					ibctesting.AssertEvents(&s.Suite, expectedEvents, ctx.EventManager().Events().ToABCIEvents())
-				} else {
-					s.Require().False(ack.Success())
-
-					expectedAttributes = append(expectedAttributes, sdk.NewAttribute(icatypes.AttributeKeyAckError, tc.eventErrorMsg))
-					expectedEvents := sdk.Events{
-						sdk.NewEvent(
-							icatypes.EventTypePacket,
-							expectedAttributes...,
-						),
-					}.ToABCIEvents()
-
-					expectedEvents = sdk.MarkEventsToIndex(expectedEvents, map[string]struct{}{})
-					ibctesting.AssertEvents(&s.Suite, expectedEvents, ctx.EventManager().Events().ToABCIEvents())
-				}
+			expectedTxResponse, err := proto.Marshal(&sdk.TxMsgData{
+				MsgResponses: []*codectypes.Any{protoAny},
 			})
-		}
+			suite.Require().NoError(err)
+
+			expectedAck := channeltypes.NewResultAcknowledgement(expectedTxResponse)
+
+			params := types.NewParams(true, []string{sdk.MsgTypeURL(msg)})
+			suite.chainB.GetSimApp().ICAHostKeeper.SetParams(suite.chainB.GetContext(), params)
+
+			// malleate packetData for test cases
+			tc.malleate()
+
+			seq := uint64(1)
+			packet := channeltypes.NewPacket(packetData, seq, path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, clienttypes.NewHeight(0, 100), 0)
+
+			tc.malleate()
+
+			module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID)
+			suite.Require().NoError(err)
+
+			cbs, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
+
+			ack := cbs.OnRecvPacket(suite.chainB.GetContext(), packet, nil)
+			if tc.expAckSuccess {
+				suite.Require().True(ack.Success())
+				suite.Require().Equal(expectedAck, ack)
+			} else {
+				suite.Require().False(ack.Success())
+			}
+		})
 	}
 }
 
-func (s *InterchainAccountsTestSuite) TestOnAcknowledgementPacket() {
+func (suite *InterchainAccountsTestSuite) TestOnAcknowledgementPacket() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
-			"ICA OnAcknowledgementPacket fails with ErrInvalidChannelFlow", func() {}, icatypes.ErrInvalidChannelFlow,
+			"ICA OnAcknowledgementPacket fails with ErrInvalidChannelFlow", func() {}, false,
 		},
 	}
 
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		for _, tc := range testCases {
-			s.Run(tc.name, func() {
-				s.SetupTest() // reset
+	for _, tc := range testCases {
+		tc := tc
 
-				path := NewICAPath(s.chainA, s.chainB, ordering)
-				path.SetupConnections()
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-				err := SetupICAPath(path, TestOwnerAddress)
-				s.Require().NoError(err)
+			path := NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 
-				tc.malleate() // malleate mutates test data
+			err := SetupICAPath(path, TestOwnerAddress)
+			suite.Require().NoError(err)
 
-				cbs, ok := s.chainB.App.GetIBCKeeper().PortKeeper.Route(path.EndpointB.ChannelConfig.PortID)
-				s.Require().True(ok)
+			tc.malleate() // malleate mutates test data
 
-				packet := channeltypes.NewPacket(
-					[]byte("empty packet data"),
-					s.chainA.SenderAccount.GetSequence(),
-					path.EndpointB.ChannelConfig.PortID,
-					path.EndpointB.ChannelID,
-					path.EndpointA.ChannelConfig.PortID,
-					path.EndpointA.ChannelID,
-					clienttypes.NewHeight(0, 100),
-					0,
-				)
+			module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID)
+			suite.Require().NoError(err)
 
-				err = cbs.OnAcknowledgementPacket(s.chainB.GetContext(), path.EndpointB.GetChannel().Version, packet, []byte("ackBytes"), nil)
+			cbs, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
 
-				if tc.expErr == nil {
-					s.Require().NoError(err)
-				} else {
-					s.Require().ErrorIs(err, tc.expErr)
-				}
-			})
-		}
+			packet := channeltypes.NewPacket(
+				[]byte("empty packet data"),
+				suite.chainA.SenderAccount.GetSequence(),
+				path.EndpointB.ChannelConfig.PortID,
+				path.EndpointB.ChannelID,
+				path.EndpointA.ChannelConfig.PortID,
+				path.EndpointA.ChannelID,
+				clienttypes.NewHeight(0, 100),
+				0,
+			)
+
+			err = cbs.OnAcknowledgementPacket(suite.chainB.GetContext(), packet, []byte("ackBytes"), nil)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
 	}
 }
 
-func (s *InterchainAccountsTestSuite) TestOnTimeoutPacket() {
+func (suite *InterchainAccountsTestSuite) TestOnTimeoutPacket() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
-			"ICA OnTimeoutPacket fails with ErrInvalidChannelFlow", func() {}, icatypes.ErrInvalidChannelFlow,
+			"ICA OnTimeoutPacket fails with ErrInvalidChannelFlow", func() {}, false,
 		},
 	}
 
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		for _, tc := range testCases {
-			s.Run(tc.name, func() {
-				s.SetupTest() // reset
+	for _, tc := range testCases {
+		tc := tc
 
-				path := NewICAPath(s.chainA, s.chainB, ordering)
-				path.SetupConnections()
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-				err := SetupICAPath(path, TestOwnerAddress)
-				s.Require().NoError(err)
+			path := NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 
-				tc.malleate() // malleate mutates test data
+			err := SetupICAPath(path, TestOwnerAddress)
+			suite.Require().NoError(err)
 
-				cbs, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(path.EndpointB.ChannelConfig.PortID)
-				s.Require().True(ok)
+			tc.malleate() // malleate mutates test data
 
-				packet := channeltypes.NewPacket(
-					[]byte("empty packet data"),
-					s.chainA.SenderAccount.GetSequence(),
-					path.EndpointB.ChannelConfig.PortID,
-					path.EndpointB.ChannelID,
-					path.EndpointA.ChannelConfig.PortID,
-					path.EndpointA.ChannelID,
-					clienttypes.NewHeight(0, 100),
-					0,
-				)
+			module, _, err := suite.chainA.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainA.GetContext(), path.EndpointB.ChannelConfig.PortID)
+			suite.Require().NoError(err)
 
-				err = cbs.OnTimeoutPacket(s.chainA.GetContext(), path.EndpointA.GetChannel().Version, packet, nil)
+			cbs, ok := suite.chainA.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
 
-				if tc.expErr == nil {
-					s.Require().NoError(err)
-				} else {
-					s.Require().ErrorIs(err, tc.expErr)
-				}
-			})
-		}
+			packet := channeltypes.NewPacket(
+				[]byte("empty packet data"),
+				suite.chainA.SenderAccount.GetSequence(),
+				path.EndpointB.ChannelConfig.PortID,
+				path.EndpointB.ChannelID,
+				path.EndpointA.ChannelConfig.PortID,
+				path.EndpointA.ChannelID,
+				clienttypes.NewHeight(0, 100),
+				0,
+			)
+
+			err = cbs.OnTimeoutPacket(suite.chainA.GetContext(), packet, nil)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
 	}
 }
 
-func (s *InterchainAccountsTestSuite) fundICAWallet(ctx sdk.Context, portID string, amount sdk.Coins) {
-	interchainAccountAddr, found := s.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(ctx, ibctesting.FirstConnectionID, portID)
-	s.Require().True(found)
+// OnChanUpgradeInit callback returns error on host chains
+func (suite *InterchainAccountsTestSuite) TestOnChanUpgradeInit() {
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
+
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
+
+	// call application callback directly
+	module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID)
+	suite.Require().NoError(err)
+
+	app, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+	suite.Require().True(ok)
+	cbs, ok := app.(porttypes.UpgradableModule)
+	suite.Require().True(ok)
+
+	version, err := cbs.OnChanUpgradeInit(
+		suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID,
+		path.EndpointB.ChannelConfig.Order, []string{path.EndpointB.ConnectionID}, path.EndpointB.ChannelConfig.Version,
+	)
+
+	suite.Require().Error(err)
+	suite.Require().ErrorIs(err, icatypes.ErrInvalidChannelFlow)
+	suite.Require().Equal("", version)
+}
+
+func (suite *InterchainAccountsTestSuite) TestOnChanUpgradeTry() {
+	testCases := []struct {
+		name     string
+		malleate func()
+		expError error
+	}{
+		{
+			"success", func() {}, nil,
+		},
+		{
+			"host submodule disabled", func() {
+				suite.chainB.GetSimApp().ICAHostKeeper.SetParams(suite.chainB.GetContext(), types.NewParams(false, []string{}))
+			}, types.ErrHostSubModuleDisabled,
+		},
+	}
+
+	for _, tc := range testCases {
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
+
+			path := NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
+
+			err := SetupICAPath(path, TestOwnerAddress)
+			suite.Require().NoError(err)
+
+			interchainAccountAddr, found := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(suite.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
+			suite.Require().True(found)
+
+			metadata := icatypes.NewDefaultMetadata(path.EndpointA.ConnectionID, path.EndpointB.ConnectionID)
+			metadata.Address = interchainAccountAddr
+			metadata.Encoding = icatypes.EncodingProto3JSON // this is the actual change to the version
+			path.EndpointA.ChannelConfig.ProposedUpgrade.Fields.Version = string(icatypes.ModuleCdc.MustMarshalJSON(&metadata))
+
+			err = path.EndpointA.ChanUpgradeInit()
+			suite.Require().NoError(err)
+
+			tc.malleate() // malleate mutates test data
+
+			module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID)
+			suite.Require().NoError(err)
+
+			app, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
+			cbs, ok := app.(porttypes.UpgradableModule)
+			suite.Require().True(ok)
+
+			version, err := cbs.OnChanUpgradeTry(
+				suite.chainB.GetContext(),
+				path.EndpointB.ChannelConfig.PortID,
+				path.EndpointB.ChannelID,
+				channeltypes.ORDERED,
+				[]string{path.EndpointB.ConnectionID},
+				path.EndpointA.ChannelConfig.ProposedUpgrade.Fields.Version,
+			)
+
+			if tc.expError == nil {
+				suite.Require().NoError(err)
+			} else {
+				suite.Require().Error(err)
+				suite.Require().Empty(version)
+			}
+		})
+	}
+}
+
+// OnChanUpgradeAck callback returns error on host chains
+func (suite *InterchainAccountsTestSuite) TestOnChanUpgradeAck() {
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
+
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
+
+	// call application callback directly
+	module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID)
+	suite.Require().NoError(err)
+
+	app, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+	suite.Require().True(ok)
+	cbs, ok := app.(porttypes.UpgradableModule)
+	suite.Require().True(ok)
+
+	err = cbs.OnChanUpgradeAck(
+		suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, path.EndpointA.ChannelConfig.Version,
+	)
+
+	suite.Require().Error(err)
+	suite.Require().ErrorIs(err, icatypes.ErrInvalidChannelFlow)
+}
+
+func (suite *InterchainAccountsTestSuite) fundICAWallet(ctx sdk.Context, portID string, amount sdk.Coins) {
+	interchainAccountAddr, found := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(ctx, ibctesting.FirstConnectionID, portID)
+	suite.Require().True(found)
 
 	msgBankSend := &banktypes.MsgSend{
-		FromAddress: s.chainB.SenderAccount.GetAddress().String(),
+		FromAddress: suite.chainB.SenderAccount.GetAddress().String(),
 		ToAddress:   interchainAccountAddr,
 		Amount:      amount,
 	}
 
-	res, err := s.chainB.SendMsgs(msgBankSend)
-	s.Require().NotEmpty(res)
-	s.Require().NoError(err)
+	res, err := suite.chainB.SendMsgs(msgBankSend)
+	suite.Require().NotEmpty(res)
+	suite.Require().NoError(err)
 }
 
 // TestControlAccountAfterChannelClose tests that a controller chain can control a registered interchain account after the currently active channel for that interchain account has been closed.
 // A new channel will be opened for the controller portID. The interchain account address should remain unchanged.
-func (s *InterchainAccountsTestSuite) TestControlAccountAfterChannelClose() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		s.SetupTest() // reset
+func (suite *InterchainAccountsTestSuite) TestControlAccountAfterChannelClose() {
+	path := NewICAPath(suite.chainA, suite.chainB)
 
-		path := NewICAPath(s.chainA, s.chainB, ordering)
-
-		path.SetupConnections()
-
-		err := SetupICAPath(path, TestOwnerAddress)
-		s.Require().NoError(err)
-
-		// two sends will be performed, one after initial creation of the account and one after channel closure and reopening
-		var (
-			startingBal           = sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100000)))
-			tokenAmt              = sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(5000)))
-			expBalAfterFirstSend  = startingBal.Sub(tokenAmt...)
-			expBalAfterSecondSend = expBalAfterFirstSend.Sub(tokenAmt...)
-		)
-
-		// check that the account is working as expected
-		s.fundICAWallet(s.chainB.GetContext(), path.EndpointA.ChannelConfig.PortID, startingBal)
-		interchainAccountAddr, found := s.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(s.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
-		s.Require().True(found)
-
-		msg := &banktypes.MsgSend{
-			FromAddress: interchainAccountAddr,
-			ToAddress:   s.chainB.SenderAccount.GetAddress().String(),
-			Amount:      tokenAmt,
-		}
-
-		data, err := icatypes.SerializeCosmosTx(s.chainA.GetSimApp().AppCodec(), []proto.Message{msg}, icatypes.EncodingProtobuf)
-		s.Require().NoError(err)
-
-		icaPacketData := icatypes.InterchainAccountPacketData{
-			Type: icatypes.EXECUTE_TX,
-			Data: data,
-		}
-
-		params := types.NewParams(true, []string{sdk.MsgTypeURL(msg)})
-		s.chainB.GetSimApp().ICAHostKeeper.SetParams(s.chainB.GetContext(), params)
-
-		// nolint: staticcheck // SA1019: ibctesting.FirstConnectionID is deprecated: use path.EndpointA.ConnectionID instead. (staticcheck)
-		_, err = s.chainA.GetSimApp().ICAControllerKeeper.SendTx(s.chainA.GetContext(), ibctesting.FirstConnectionID, path.EndpointA.ChannelConfig.PortID, icaPacketData, ^uint64(0))
-		s.Require().NoError(err)
-		err = path.EndpointB.UpdateClient()
-		s.Require().NoError(err)
-
-		// relay the packet
-		packetRelay := channeltypes.NewPacket(icaPacketData.GetBytes(), 1, path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, clienttypes.ZeroHeight(), ^uint64(0))
-		err = path.RelayPacket(packetRelay)
-		s.Require().NoError(err) // relay committed
-
-		// check that the ica balance is updated
-		icaAddr, err := sdk.AccAddressFromBech32(interchainAccountAddr)
-		s.Require().NoError(err)
-
-		s.assertBalance(icaAddr, expBalAfterFirstSend)
-
-		// close the channel
-		path.EndpointA.UpdateChannel(func(channel *channeltypes.Channel) { channel.State = channeltypes.CLOSED })
-		path.EndpointB.UpdateChannel(func(channel *channeltypes.Channel) { channel.State = channeltypes.CLOSED })
-
-		// open a new channel on the same port
-		path.EndpointA.ChannelID = ""
-		path.EndpointB.ChannelID = ""
-		path.CreateChannels()
-
-		// nolint: staticcheck // SA1019: ibctesting.FirstConnectionID is deprecated: use path.EndpointA.ConnectionID instead. (staticcheck)
-		_, err = s.chainA.GetSimApp().ICAControllerKeeper.SendTx(s.chainA.GetContext(), ibctesting.FirstConnectionID, path.EndpointA.ChannelConfig.PortID, icaPacketData, ^uint64(0))
-		s.Require().NoError(err)
-		err = path.EndpointB.UpdateClient()
-		s.Require().NoError(err)
-
-		// relay the packet
-		packetRelay = channeltypes.NewPacket(icaPacketData.GetBytes(), 1, path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, clienttypes.ZeroHeight(), ^uint64(0))
-		err = path.RelayPacket(packetRelay)
-		s.Require().NoError(err) // relay committed
-
-		s.assertBalance(icaAddr, expBalAfterSecondSend)
+	// use a fee enabled version to cover unwrapping channel version code paths
+	feeMetadata := feetypes.Metadata{
+		FeeVersion: feetypes.Version,
+		AppVersion: TestVersion,
 	}
+
+	feeICAVersion := string(feetypes.ModuleCdc.MustMarshalJSON(&feeMetadata))
+
+	path.EndpointA.ChannelConfig.Version = feeICAVersion
+	path.EndpointB.ChannelConfig.Version = feeICAVersion
+
+	suite.coordinator.SetupConnections(path)
+
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
+
+	// two sends will be performed, one after initial creation of the account and one after channel closure and reopening
+	var (
+		startingBal           = sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100000)))
+		tokenAmt              = sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(5000)))
+		expBalAfterFirstSend  = startingBal.Sub(tokenAmt...)
+		expBalAfterSecondSend = expBalAfterFirstSend.Sub(tokenAmt...)
+	)
+
+	// check that the account is working as expected
+	suite.fundICAWallet(suite.chainB.GetContext(), path.EndpointA.ChannelConfig.PortID, startingBal)
+	interchainAccountAddr, found := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(suite.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
+	suite.Require().True(found)
+
+	msg := &banktypes.MsgSend{
+		FromAddress: interchainAccountAddr,
+		ToAddress:   suite.chainB.SenderAccount.GetAddress().String(),
+		Amount:      tokenAmt,
+	}
+
+	data, err := icatypes.SerializeCosmosTx(suite.chainA.GetSimApp().AppCodec(), []proto.Message{msg}, icatypes.EncodingProtobuf)
+	suite.Require().NoError(err)
+
+	icaPacketData := icatypes.InterchainAccountPacketData{
+		Type: icatypes.EXECUTE_TX,
+		Data: data,
+	}
+
+	params := types.NewParams(true, []string{sdk.MsgTypeURL(msg)})
+	suite.chainB.GetSimApp().ICAHostKeeper.SetParams(suite.chainB.GetContext(), params)
+
+	//nolint: staticcheck // SA1019: ibctesting.FirstConnectionID is deprecated: use path.EndpointA.ConnectionID instead. (staticcheck)
+	_, err = suite.chainA.GetSimApp().ICAControllerKeeper.SendTx(suite.chainA.GetContext(), nil, ibctesting.FirstConnectionID, path.EndpointA.ChannelConfig.PortID, icaPacketData, ^uint64(0))
+	suite.Require().NoError(err)
+	err = path.EndpointB.UpdateClient()
+	suite.Require().NoError(err)
+
+	// relay the packet
+	packetRelay := channeltypes.NewPacket(icaPacketData.GetBytes(), 1, path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, clienttypes.ZeroHeight(), ^uint64(0))
+	err = path.RelayPacket(packetRelay)
+	suite.Require().NoError(err) // relay committed
+
+	// check that the ica balance is updated
+	icaAddr, err := sdk.AccAddressFromBech32(interchainAccountAddr)
+	suite.Require().NoError(err)
+
+	suite.assertBalance(icaAddr, expBalAfterFirstSend)
+
+	// close the channel
+	err = path.EndpointA.SetChannelState(channeltypes.CLOSED)
+	suite.Require().NoError(err)
+	err = path.EndpointB.SetChannelState(channeltypes.CLOSED)
+	suite.Require().NoError(err)
+
+	// open a new channel on the same port
+	path.EndpointA.ChannelID = ""
+	path.EndpointB.ChannelID = ""
+	suite.coordinator.CreateChannels(path)
+
+	//nolint: staticcheck // SA1019: ibctesting.FirstConnectionID is deprecated: use path.EndpointA.ConnectionID instead. (staticcheck)
+	_, err = suite.chainA.GetSimApp().ICAControllerKeeper.SendTx(suite.chainA.GetContext(), nil, ibctesting.FirstConnectionID, path.EndpointA.ChannelConfig.PortID, icaPacketData, ^uint64(0))
+	suite.Require().NoError(err)
+	err = path.EndpointB.UpdateClient()
+	suite.Require().NoError(err)
+
+	// relay the packet
+	packetRelay = channeltypes.NewPacket(icaPacketData.GetBytes(), 1, path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, clienttypes.ZeroHeight(), ^uint64(0))
+	err = path.RelayPacket(packetRelay)
+	suite.Require().NoError(err) // relay committed
+
+	suite.assertBalance(icaAddr, expBalAfterSecondSend)
 }
 
 // assertBalance asserts that the provided address has exactly the expected balance.
 // CONTRACT: the expected balance must only contain one coin denom.
-func (s *InterchainAccountsTestSuite) assertBalance(addr sdk.AccAddress, expBalance sdk.Coins) {
-	balance := s.chainB.GetSimApp().BankKeeper.GetBalance(s.chainB.GetContext(), addr, sdk.DefaultBondDenom)
-	s.Require().Equal(expBalance[0], balance)
+func (suite *InterchainAccountsTestSuite) assertBalance(addr sdk.AccAddress, expBalance sdk.Coins) {
+	balance := suite.chainB.GetSimApp().BankKeeper.GetBalance(suite.chainB.GetContext(), addr, sdk.DefaultBondDenom)
+	suite.Require().Equal(expBalance[0], balance)
 }
 
-func (s *InterchainAccountsTestSuite) TestPacketDataUnmarshalerInterface() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		s.SetupTest() // reset
+func (suite *InterchainAccountsTestSuite) TestPacketDataUnmarshalerInterface() {
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
 
-		path := NewICAPath(s.chainA, s.chainB, ordering)
-		path.SetupConnections()
-		err := SetupICAPath(path, TestOwnerAddress)
-		s.Require().NoError(err)
-
-		expPacketData := icatypes.InterchainAccountPacketData{
-			Type: icatypes.EXECUTE_TX,
-			Data: []byte("data"),
-			Memo: "",
-		}
-
-		// Context, port identifier and channel identifier are unused for host.
-		icaHostModule := icahost.NewIBCModule(s.chainA.GetSimApp().ICAHostKeeper)
-		packetData, version, err := icaHostModule.UnmarshalPacketData(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, expPacketData.GetBytes())
-		s.Require().NoError(err)
-		s.Require().Equal(version, path.EndpointA.ChannelConfig.Version)
-		s.Require().Equal(expPacketData, packetData)
-
-		// test invalid packet data
-		invalidPacketData := []byte("invalid packet data")
-		// Context, port identifier and channel identifier are unused for host.
-		packetData, version, err = icaHostModule.UnmarshalPacketData(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, invalidPacketData)
-		s.Require().Error(err)
-		s.Require().Empty(version)
-		s.Require().Nil(packetData)
+	expPacketData := icatypes.InterchainAccountPacketData{
+		Type: icatypes.EXECUTE_TX,
+		Data: []byte("data"),
+		Memo: "",
 	}
+
+	packetData, err := icahost.IBCModule{}.UnmarshalPacketData(expPacketData.GetBytes())
+	suite.Require().NoError(err)
+	suite.Require().Equal(expPacketData, packetData)
+
+	// test invalid packet data
+	invalidPacketData := []byte("invalid packet data")
+	packetData, err = icahost.IBCModule{}.UnmarshalPacketData(invalidPacketData)
+	suite.Require().Error(err)
+	suite.Require().Nil(packetData)
 }

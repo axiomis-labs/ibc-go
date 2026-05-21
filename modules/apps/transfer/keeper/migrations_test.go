@@ -9,189 +9,160 @@ import (
 	banktestutil "github.com/cosmos/cosmos-sdk/x/bank/testutil"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 
-	internaltransfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/internal/types"
-	transferkeeper "github.com/cosmos/ibc-go/v11/modules/apps/transfer/keeper"
-	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	transferkeeper "github.com/cosmos/ibc-go/v8/modules/apps/transfer/keeper"
+	transfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-func (s *KeeperTestSuite) TestMigratorMigrateDenomTraceToDenom() {
+func (suite *KeeperTestSuite) TestMigratorMigrateParams() {
 	testCases := []struct {
 		msg            string
 		malleate       func()
-		expectedDenoms transfertypes.Denoms
+		expectedParams transfertypes.Params
 	}{
 		{
-			"success: no trace",
+			"success: default params",
 			func() {
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "uatom",
-					})
+				params := transfertypes.DefaultParams()
+				subspace := suite.chainA.GetSimApp().GetSubspace(transfertypes.ModuleName)
+				subspace.SetParamSet(suite.chainA.GetContext(), &params) // set params
 			},
-			transfertypes.Denoms{
-				transfertypes.NewDenom("uatom"),
-			},
+			transfertypes.DefaultParams(),
 		},
-		{
-			"success: single trace",
-			func() {
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "uatom", Path: "transfer/channel-49",
-					})
-			},
-			transfertypes.Denoms{
-				transfertypes.NewDenom("uatom", transfertypes.NewHop("transfer", "channel-49")),
-			},
-		},
-		{
-			"success: multiple trace",
-			func() {
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "uatom", Path: "transfer/channel-49/transfer/channel-32/transfer/channel-2",
-					})
-			},
-			transfertypes.Denoms{
-				transfertypes.NewDenom("uatom", transfertypes.NewHop("transfer", "channel-49"), transfertypes.NewHop("transfer", "channel-32"), transfertypes.NewHop("transfer", "channel-2")),
-			},
-		},
-		{
-			"success: many denoms",
-			func() {
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "uatom", Path: "transfer/channel-49",
-					})
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "pineapple", Path: "transfer/channel-0",
-					})
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "apple", Path: "transfer/channel-0",
-					})
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "cucumber", Path: "transfer/channel-102/transfer/channel-0",
-					})
-			},
-			transfertypes.Denoms{
-				transfertypes.NewDenom("apple", transfertypes.NewHop("transfer", "channel-0")),
-				transfertypes.NewDenom("cucumber", transfertypes.NewHop("transfer", "channel-102"), transfertypes.NewHop("transfer", "channel-0")),
-				transfertypes.NewDenom("pineapple", transfertypes.NewHop("transfer", "channel-0")),
-				transfertypes.NewDenom("uatom", transfertypes.NewHop("transfer", "channel-49")),
-			},
-		},
+	}
 
+	for _, tc := range testCases {
+		tc := tc
+		suite.Run(fmt.Sprintf("case %s", tc.msg), func() {
+			suite.SetupTest() // reset
+
+			tc.malleate() // explicitly set params
+
+			migrator := transferkeeper.NewMigrator(suite.chainA.GetSimApp().TransferKeeper)
+			err := migrator.MigrateParams(suite.chainA.GetContext())
+			suite.Require().NoError(err)
+
+			params := suite.chainA.GetSimApp().TransferKeeper.GetParams(suite.chainA.GetContext())
+			suite.Require().Equal(tc.expectedParams, params)
+		})
+	}
+}
+
+func (suite *KeeperTestSuite) TestMigratorMigrateTraces() {
+	testCases := []struct {
+		msg            string
+		malleate       func()
+		expectedTraces transfertypes.Traces
+	}{
 		{
 			"success: two slashes in base denom",
 			func() {
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "gamm/pool/1", Path: "transfer/channel-0",
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
+					suite.chainA.GetContext(),
+					transfertypes.DenomTrace{
+						BaseDenom: "pool/1", Path: "transfer/channel-0/gamm",
 					})
 			},
-			transfertypes.Denoms{
-				transfertypes.NewDenom("gamm/pool/1", transfertypes.NewHop("transfer", "channel-0")),
+			transfertypes.Traces{
+				{
+					BaseDenom: "gamm/pool/1", Path: "transfer/channel-0",
+				},
 			},
 		},
 		{
 			"success: one slash in base denom",
 			func() {
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "erc/0x85bcBCd7e79Ec36f4fBBDc54F90C643d921151AA", Path: "transfer/channel-149",
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
+					suite.chainA.GetContext(),
+					transfertypes.DenomTrace{
+						BaseDenom: "0x85bcBCd7e79Ec36f4fBBDc54F90C643d921151AA", Path: "transfer/channel-149/erc",
 					})
 			},
-			transfertypes.Denoms{
-				transfertypes.NewDenom("erc/0x85bcBCd7e79Ec36f4fBBDc54F90C643d921151AA", transfertypes.NewHop("transfer", "channel-149")),
+			transfertypes.Traces{
+				{
+					BaseDenom: "erc/0x85bcBCd7e79Ec36f4fBBDc54F90C643d921151AA", Path: "transfer/channel-149",
+				},
+			},
+		},
+		{
+			"success: multiple slashes in a row in base denom",
+			func() {
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
+					suite.chainA.GetContext(),
+					transfertypes.DenomTrace{
+						BaseDenom: "1", Path: "transfer/channel-5/gamm//pool",
+					})
+			},
+			transfertypes.Traces{
+				{
+					BaseDenom: "gamm//pool/1", Path: "transfer/channel-5",
+				},
+			},
+		},
+		{
+			"success: multihop base denom",
+			func() {
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
+					suite.chainA.GetContext(),
+					transfertypes.DenomTrace{
+						BaseDenom: "transfer/channel-1/uatom", Path: "transfer/channel-0",
+					})
+			},
+			transfertypes.Traces{
+				{
+					BaseDenom: "uatom", Path: "transfer/channel-0/transfer/channel-1",
+				},
 			},
 		},
 		{
 			"success: non-standard port",
 			func() {
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
-					s.chainA.GetContext(),
-					internaltransfertypes.DenomTrace{
-						BaseDenom: "uatom", Path: "transfer/channel-0/customport/channel-7",
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(
+					suite.chainA.GetContext(),
+					transfertypes.DenomTrace{
+						BaseDenom: "customport/channel-7/uatom", Path: "transfer/channel-0/transfer/channel-1",
 					})
 			},
-			transfertypes.Denoms{
-				transfertypes.NewDenom("uatom", transfertypes.NewHop("transfer", "channel-0"), transfertypes.NewHop("customport", "channel-7")),
-			},
-		},
-	}
-
-	for _, tc := range testCases {
-		s.Run(tc.msg, func() {
-			s.SetupTest() // reset
-
-			tc.malleate()
-
-			migrator := transferkeeper.NewMigrator(*s.chainA.GetSimApp().TransferKeeper)
-			err := migrator.MigrateDenomTraceToDenom(s.chainA.GetContext())
-			s.Require().NoError(err)
-
-			denoms := s.chainA.GetSimApp().TransferKeeper.GetAllDenoms(s.chainA.GetContext())
-			s.Require().Equal(tc.expectedDenoms, denoms)
-
-			// assert no leftover denom traces
-			s.chainA.GetSimApp().TransferKeeper.IterateDenomTraces(s.chainA.GetContext(),
-				func(dt internaltransfertypes.DenomTrace) bool {
-					s.FailNow("DenomTrace key still exists", dt)
-					return false
+			transfertypes.Traces{
+				{
+					BaseDenom: "uatom", Path: "transfer/channel-0/transfer/channel-1/customport/channel-7",
 				},
-			)
-		})
+			},
+		},
 	}
-}
 
-func (s *KeeperTestSuite) TestMigratorMigrateDenomTraceToDenomCorruptionDetection() {
-	testCases := []struct {
-		name       string
-		denomTrace internaltransfertypes.DenomTrace
-	}{
-		{
-			"corrupted denom trace, denom.IBCHash() does not match",
-			internaltransfertypes.DenomTrace{
-				BaseDenom: "customport/channel-0/uatom",
-				Path:      "",
-			},
-		},
-		{
-			"invalid denom trace, base denom is empty",
-			internaltransfertypes.DenomTrace{
-				BaseDenom: "",
-				Path:      "transfer/channel-0",
-			},
-		},
-	}
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
+		suite.Run(fmt.Sprintf("case %s", tc.msg), func() {
+			suite.SetupTest() // reset
 
-			s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(s.chainA.GetContext(), tc.denomTrace)
+			tc.malleate() // explicitly set up denom traces
 
-			migrator := transferkeeper.NewMigrator(*s.chainA.GetSimApp().TransferKeeper)
-			s.Panics(func() {
-				migrator.MigrateDenomTraceToDenom(s.chainA.GetContext()) //nolint:errcheck // we shouldn't check the error here because we want to ensure that a panic occurs.
-			})
+			migrator := transferkeeper.NewMigrator(suite.chainA.GetSimApp().TransferKeeper)
+			err := migrator.MigrateTraces(suite.chainA.GetContext())
+			suite.Require().NoError(err)
+
+			traces := suite.chainA.GetSimApp().TransferKeeper.GetAllDenomTraces(suite.chainA.GetContext())
+			suite.Require().Equal(tc.expectedTraces, traces)
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestMigrateTotalEscrowForDenom() {
+func (suite *KeeperTestSuite) TestMigratorMigrateTracesCorruptionDetection() {
+	// IBCDenom() previously would return "customport/channel-0/uatom", but now should return ibc/{hash}
+	corruptedDenomTrace := transfertypes.DenomTrace{
+		BaseDenom: "customport/channel-0/uatom",
+		Path:      "",
+	}
+	suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(suite.chainA.GetContext(), corruptedDenomTrace)
+
+	migrator := transferkeeper.NewMigrator(suite.chainA.GetSimApp().TransferKeeper)
+	suite.Panics(func() {
+		migrator.MigrateTraces(suite.chainA.GetContext()) //nolint:errcheck // we shouldn't check the error here because we want to ensure that a panic occurs.
+	})
+}
+
+func (suite *KeeperTestSuite) TestMigrateTotalEscrowForDenom() {
 	var (
 		path  *ibctesting.Path
 		denom string
@@ -207,10 +178,10 @@ func (s *KeeperTestSuite) TestMigrateTotalEscrowForDenom() {
 			func() {
 				denom = sdk.DefaultBondDenom
 				escrowAddress := transfertypes.GetEscrowAddress(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID)
-				coin := ibctesting.TestCoin
+				coin := sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))
 
 				// funds the escrow account to have balance
-				s.Require().NoError(banktestutil.FundAccount(s.chainA.GetContext(), s.chainA.GetSimApp().BankKeeper, escrowAddress, sdk.NewCoins(coin)))
+				suite.Require().NoError(banktestutil.FundAccount(suite.chainA.GetContext(), suite.chainA.GetSimApp().BankKeeper, escrowAddress, sdk.NewCoins(coin)))
 			},
 			sdkmath.NewInt(100),
 		},
@@ -218,17 +189,17 @@ func (s *KeeperTestSuite) TestMigrateTotalEscrowForDenom() {
 			"success: one native denom escrowed in two channels",
 			func() {
 				denom = sdk.DefaultBondDenom
-				extraPath := ibctesting.NewTransferPath(s.chainA, s.chainB)
-				extraPath.Setup()
+				extraPath := ibctesting.NewTransferPath(suite.chainA, suite.chainB)
+				suite.coordinator.Setup(extraPath)
 
 				escrowAddress1 := transfertypes.GetEscrowAddress(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID)
 				escrowAddress2 := transfertypes.GetEscrowAddress(extraPath.EndpointA.ChannelConfig.PortID, extraPath.EndpointA.ChannelID)
-				coin1 := ibctesting.TestCoin
-				coin2 := ibctesting.TestCoin
+				coin1 := sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))
+				coin2 := sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))
 
 				// funds the escrow accounts to have balance
-				s.Require().NoError(banktestutil.FundAccount(s.chainA.GetContext(), s.chainA.GetSimApp().BankKeeper, escrowAddress1, sdk.NewCoins(coin1)))
-				s.Require().NoError(banktestutil.FundAccount(s.chainA.GetContext(), s.chainA.GetSimApp().BankKeeper, escrowAddress2, sdk.NewCoins(coin2)))
+				suite.Require().NoError(banktestutil.FundAccount(suite.chainA.GetContext(), suite.chainA.GetSimApp().BankKeeper, escrowAddress1, sdk.NewCoins(coin1)))
+				suite.Require().NoError(banktestutil.FundAccount(suite.chainA.GetContext(), suite.chainA.GetSimApp().BankKeeper, escrowAddress2, sdk.NewCoins(coin2)))
 			},
 			sdkmath.NewInt(200),
 		},
@@ -236,39 +207,43 @@ func (s *KeeperTestSuite) TestMigrateTotalEscrowForDenom() {
 			"success: valid ibc denom escrowed in one channel",
 			func() {
 				escrowAddress := transfertypes.GetEscrowAddress(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID)
-				voucherDenom := transfertypes.NewDenom(sdk.DefaultBondDenom, transfertypes.NewHop(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID))
-				coin := sdk.NewCoin(voucherDenom.IBCDenom(), sdkmath.NewInt(100))
-				denom = voucherDenom.IBCDenom()
+				trace := transfertypes.ParseDenomTrace(transfertypes.GetPrefixedDenom(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, sdk.DefaultBondDenom))
+				coin := sdk.NewCoin(trace.IBCDenom(), sdkmath.NewInt(100))
+				denom = trace.IBCDenom()
+
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(suite.chainA.GetContext(), trace)
 
 				// funds the escrow account to have balance
-				s.Require().NoError(banktestutil.FundAccount(s.chainA.GetContext(), s.chainA.GetSimApp().BankKeeper, escrowAddress, sdk.NewCoins(coin)))
+				suite.Require().NoError(banktestutil.FundAccount(suite.chainA.GetContext(), suite.chainA.GetSimApp().BankKeeper, escrowAddress, sdk.NewCoins(coin)))
 			},
 			sdkmath.NewInt(100),
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
+		tc := tc
 
-			path = ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.Setup()
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
+
+			path = ibctesting.NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
 
 			tc.malleate() // explicitly fund escrow account
 
-			migrator := transferkeeper.NewMigrator(*s.chainA.GetSimApp().TransferKeeper)
-			s.Require().NoError(migrator.MigrateTotalEscrowForDenom(s.chainA.GetContext()))
+			migrator := transferkeeper.NewMigrator(suite.chainA.GetSimApp().TransferKeeper)
+			suite.Require().NoError(migrator.MigrateTotalEscrowForDenom(suite.chainA.GetContext()))
 
 			// check that the migration set the expected amount for both native and IBC tokens
-			amount := s.chainA.GetSimApp().TransferKeeper.GetTotalEscrowForDenom(s.chainA.GetContext(), denom)
-			s.Require().Equal(tc.expectedEscrowAmt, amount.Amount)
+			amount := suite.chainA.GetSimApp().TransferKeeper.GetTotalEscrowForDenom(suite.chainA.GetContext(), denom)
+			suite.Require().Equal(tc.expectedEscrowAmt, amount.Amount)
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestMigratorMigrateMetadata() {
+func (suite *KeeperTestSuite) TestMigratorMigrateMetadata() {
 	var (
-		denomTraces      []internaltransfertypes.DenomTrace
+		denomTraces      []transfertypes.DenomTrace
 		expectedMetadata []banktypes.Metadata
 	)
 
@@ -279,7 +254,7 @@ func (s *KeeperTestSuite) TestMigratorMigrateMetadata() {
 		{
 			"success with one denom trace with one hop",
 			func() {
-				denomTraces = []internaltransfertypes.DenomTrace{
+				denomTraces = []transfertypes.DenomTrace{
 					{
 						BaseDenom: "foo",
 						Path:      "transfer/channel-0",
@@ -306,7 +281,7 @@ func (s *KeeperTestSuite) TestMigratorMigrateMetadata() {
 		{
 			"success with one denom trace with two hops",
 			func() {
-				denomTraces = []internaltransfertypes.DenomTrace{
+				denomTraces = []transfertypes.DenomTrace{
 					{
 						BaseDenom: "ubar",
 						Path:      "transfer/channel-1/transfer/channel-2",
@@ -333,7 +308,7 @@ func (s *KeeperTestSuite) TestMigratorMigrateMetadata() {
 		{
 			"success with two denom traces with one hop",
 			func() {
-				denomTraces = []internaltransfertypes.DenomTrace{
+				denomTraces = []transfertypes.DenomTrace{
 					{
 						BaseDenom: "foo",
 						Path:      "transfer/channel-0",
@@ -377,7 +352,7 @@ func (s *KeeperTestSuite) TestMigratorMigrateMetadata() {
 		{
 			"success with two denom traces, metadata for one of them already exists",
 			func() {
-				denomTraces = []internaltransfertypes.DenomTrace{
+				denomTraces = []transfertypes.DenomTrace{
 					{
 						BaseDenom: "foo",
 						Path:      "transfer/channel-0",
@@ -418,31 +393,31 @@ func (s *KeeperTestSuite) TestMigratorMigrateMetadata() {
 				}
 
 				// set metadata for one of the tokens, so that it exists already in state before doing the migration
-				s.chainA.GetSimApp().BankKeeper.SetDenomMetaData(s.chainA.GetContext(), expectedMetadata[1])
+				suite.chainA.GetSimApp().BankKeeper.SetDenomMetaData(suite.chainA.GetContext(), expectedMetadata[1])
 			},
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(fmt.Sprintf("Case %s", tc.msg), func() {
-			s.SetupTest() // reset
-			ctx := s.chainA.GetContext()
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
+			ctx := suite.chainA.GetContext()
 
 			tc.malleate()
 
 			for _, denomTrace := range denomTraces {
-				s.chainA.GetSimApp().TransferKeeper.SetDenomTrace(ctx, denomTrace)
+				suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(ctx, denomTrace)
 			}
 
 			// run migration
-			migrator := transferkeeper.NewMigrator(*s.chainA.GetSimApp().TransferKeeper)
+			migrator := transferkeeper.NewMigrator(suite.chainA.GetSimApp().TransferKeeper)
 			err := migrator.MigrateDenomMetadata(ctx)
-			s.Require().NoError(err)
+			suite.Require().NoError(err)
 
 			for _, expMetadata := range expectedMetadata {
-				denomMetadata, found := s.chainA.GetSimApp().BankKeeper.GetDenomMetaData(ctx, expMetadata.Base)
-				s.Require().True(found)
-				s.Require().Equal(expMetadata, denomMetadata)
+				denomMetadata, found := suite.chainA.GetSimApp().BankKeeper.GetDenomMetaData(ctx, expMetadata.Base)
+				suite.Require().True(found)
+				suite.Require().Equal(expMetadata, denomMetadata)
 			}
 		})
 	}

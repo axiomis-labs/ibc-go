@@ -6,46 +6,48 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+	storetypes "cosmossdk.io/store/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types/v2"
+	"github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
 )
 
-func (s *MerkleTestSuite) TestVerifyMembership() {
-	s.kvStore.Set([]byte("MYKEY"), []byte("MYVALUE"))
-	cid := s.store.Commit()
+func (suite *MerkleTestSuite) TestVerifyMembership() {
+	suite.iavlStore.Set([]byte("MYKEY"), []byte("MYVALUE"))
+	cid := suite.store.Commit()
 
-	res, err := s.store.Query(&storetypes.RequestQuery{
-		Path:  fmt.Sprintf("/%s/key", s.storeKey.Name()), // required path to get key/value+proof
+	res, err := suite.store.Query(&storetypes.RequestQuery{
+		Path:  fmt.Sprintf("/%s/key", suite.storeKey.Name()), // required path to get key/value+proof
 		Data:  []byte("MYKEY"),
 		Prove: true,
 	})
-	s.Require().NoError(err)
-	s.Require().NotNil(res.ProofOps)
+	require.NoError(suite.T(), err)
+	require.NotNil(suite.T(), res.ProofOps)
 
 	proof, err := types.ConvertProofs(res.ProofOps)
-	s.Require().NoError(err)
+	require.NoError(suite.T(), err)
+
+	suite.Require().NoError(proof.ValidateBasic())
+	suite.Require().Error(types.MerkleProof{}.ValidateBasic())
 
 	cases := []struct {
 		name       string
 		root       []byte
-		pathArr    [][]byte
+		pathArr    []string
 		value      []byte
 		malleate   func()
 		shouldPass bool
 	}{
-		{"valid proof", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY")}, []byte("MYVALUE"), func() {}, true},                    // valid proof
-		{"wrong value", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY")}, []byte("WRONGVALUE"), func() {}, false},                // invalid proof with wrong value
-		{"nil value", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY")}, []byte(nil), func() {}, false},                           // invalid proof with nil value
-		{"wrong key", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("NOTMYKEY")}, []byte("MYVALUE"), func() {}, false},                  // invalid proof with wrong key
-		{"wrong path 1", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY"), []byte("MYKEY")}, []byte("MYVALUE"), func() {}, false}, // invalid proof with wrong path
-		{"wrong path 2", cid.Hash, [][]byte{[]byte(s.storeKey.Name())}, []byte("MYVALUE"), func() {}, false},                                   // invalid proof with wrong path
-		{"wrong path 3", cid.Hash, [][]byte{[]byte("MYKEY")}, []byte("MYVALUE"), func() {}, false},                                             // invalid proof with wrong path
-		{"wrong storekey", cid.Hash, [][]byte{[]byte("otherStoreKey"), []byte("MYKEY")}, []byte("MYVALUE"), func() {}, false},                  // invalid proof with wrong store prefix
-		{"wrong root", []byte("WRONGROOT"), [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY")}, []byte("MYVALUE"), func() {}, false},         // invalid proof with wrong root
-		{"nil root", []byte(nil), [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY")}, []byte("MYVALUE"), func() {}, false},                   // invalid proof with nil root
-		{"proof is wrong length", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY")}, []byte("MYVALUE"), func() {
+		{"valid proof", cid.Hash, []string{suite.storeKey.Name(), "MYKEY"}, []byte("MYVALUE"), func() {}, true},            // valid proof
+		{"wrong value", cid.Hash, []string{suite.storeKey.Name(), "MYKEY"}, []byte("WRONGVALUE"), func() {}, false},        // invalid proof with wrong value
+		{"nil value", cid.Hash, []string{suite.storeKey.Name(), "MYKEY"}, []byte(nil), func() {}, false},                   // invalid proof with nil value
+		{"wrong key", cid.Hash, []string{suite.storeKey.Name(), "NOTMYKEY"}, []byte("MYVALUE"), func() {}, false},          // invalid proof with wrong key
+		{"wrong path 1", cid.Hash, []string{suite.storeKey.Name(), "MYKEY", "MYKEY"}, []byte("MYVALUE"), func() {}, false}, // invalid proof with wrong path
+		{"wrong path 2", cid.Hash, []string{suite.storeKey.Name()}, []byte("MYVALUE"), func() {}, false},                   // invalid proof with wrong path
+		{"wrong path 3", cid.Hash, []string{"MYKEY"}, []byte("MYVALUE"), func() {}, false},                                 // invalid proof with wrong path
+		{"wrong storekey", cid.Hash, []string{"otherStoreKey", "MYKEY"}, []byte("MYVALUE"), func() {}, false},              // invalid proof with wrong store prefix
+		{"wrong root", []byte("WRONGROOT"), []string{suite.storeKey.Name(), "MYKEY"}, []byte("MYVALUE"), func() {}, false}, // invalid proof with wrong root
+		{"nil root", []byte(nil), []string{suite.storeKey.Name(), "MYKEY"}, []byte("MYVALUE"), func() {}, false},           // invalid proof with nil root
+		{"proof is wrong length", cid.Hash, []string{suite.storeKey.Name(), "MYKEY"}, []byte("MYVALUE"), func() {
 			proof = types.MerkleProof{
 				Proofs: proof.Proofs[1:],
 			}
@@ -54,7 +56,8 @@ func (s *MerkleTestSuite) TestVerifyMembership() {
 	}
 
 	for i, tc := range cases {
-		s.Run(tc.name, func() {
+		tc := tc
+		suite.Run(tc.name, func() {
 			tc.malleate()
 
 			root := types.NewMerkleRoot(tc.root)
@@ -63,49 +66,51 @@ func (s *MerkleTestSuite) TestVerifyMembership() {
 			err := proof.VerifyMembership(types.GetSDKSpecs(), &root, path, tc.value)
 
 			if tc.shouldPass {
-				// nolint: scopelint
-				s.Require().NoError(err, "test case %d should have passed", i)
+				//nolint: scopelint
+				suite.Require().NoError(err, "test case %d should have passed", i)
 			} else {
-				// nolint: scopelint
-				s.Require().Error(err, "test case %d should have failed", i)
+				//nolint: scopelint
+				suite.Require().Error(err, "test case %d should have failed", i)
 			}
 		})
 	}
 }
 
-func (s *MerkleTestSuite) TestVerifyNonMembership() {
-	s.kvStore.Set([]byte("MYKEY"), []byte("MYVALUE"))
-	cid := s.store.Commit()
+func (suite *MerkleTestSuite) TestVerifyNonMembership() {
+	suite.iavlStore.Set([]byte("MYKEY"), []byte("MYVALUE"))
+	cid := suite.store.Commit()
 
 	// Get Proof
-	res, err := s.store.Query(&storetypes.RequestQuery{
-		Path:  fmt.Sprintf("/%s/key", s.storeKey.Name()), // required path to get key/value+proof
+	res, err := suite.store.Query(&storetypes.RequestQuery{
+		Path:  fmt.Sprintf("/%s/key", suite.storeKey.Name()), // required path to get key/value+proof
 		Data:  []byte("MYABSENTKEY"),
 		Prove: true,
 	})
-	s.Require().NoError(err)
-	s.Require().NotNil(res.ProofOps)
+	require.NoError(suite.T(), err)
+	require.NotNil(suite.T(), res.ProofOps)
 
 	proof, err := types.ConvertProofs(res.ProofOps)
-	s.Require().NoError(err)
+	require.NoError(suite.T(), err)
+
+	suite.Require().NoError(proof.ValidateBasic())
 
 	cases := []struct {
 		name       string
 		root       []byte
-		pathArr    [][]byte
+		pathArr    []string
 		malleate   func()
 		shouldPass bool
 	}{
-		{"valid proof", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYABSENTKEY")}, func() {}, true},                    // valid proof
-		{"wrong key", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY")}, func() {}, false},                           // invalid proof with existent key
-		{"wrong path 1", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY"), []byte("MYABSENTKEY")}, func() {}, false}, // invalid proof with wrong path
-		{"wrong path 2", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYABSENTKEY"), []byte("MYKEY")}, func() {}, false}, // invalid proof with wrong path
-		{"wrong path 3", cid.Hash, [][]byte{[]byte(s.storeKey.Name())}, func() {}, false},                                         // invalid proof with wrong path
-		{"wrong path 4", cid.Hash, [][]byte{[]byte("MYABSENTKEY")}, func() {}, false},                                             // invalid proof with wrong path
-		{"wrong storeKey", cid.Hash, [][]byte{[]byte("otherStoreKey"), []byte("MYABSENTKEY")}, func() {}, false},                  // invalid proof with wrong store prefix
-		{"wrong root", []byte("WRONGROOT"), [][]byte{[]byte(s.storeKey.Name()), []byte("MYABSENTKEY")}, func() {}, false},         // invalid proof with wrong root
-		{"nil root", []byte(nil), [][]byte{[]byte(s.storeKey.Name()), []byte("MYABSENTKEY")}, func() {}, false},                   // invalid proof with nil root
-		{"proof is wrong length", cid.Hash, [][]byte{[]byte(s.storeKey.Name()), []byte("MYKEY")}, func() {
+		{"valid proof", cid.Hash, []string{suite.storeKey.Name(), "MYABSENTKEY"}, func() {}, true},            // valid proof
+		{"wrong key", cid.Hash, []string{suite.storeKey.Name(), "MYKEY"}, func() {}, false},                   // invalid proof with existent key
+		{"wrong path 1", cid.Hash, []string{suite.storeKey.Name(), "MYKEY", "MYABSENTKEY"}, func() {}, false}, // invalid proof with wrong path
+		{"wrong path 2", cid.Hash, []string{suite.storeKey.Name(), "MYABSENTKEY", "MYKEY"}, func() {}, false}, // invalid proof with wrong path
+		{"wrong path 3", cid.Hash, []string{suite.storeKey.Name()}, func() {}, false},                         // invalid proof with wrong path
+		{"wrong path 4", cid.Hash, []string{"MYABSENTKEY"}, func() {}, false},                                 // invalid proof with wrong path
+		{"wrong storeKey", cid.Hash, []string{"otherStoreKey", "MYABSENTKEY"}, func() {}, false},              // invalid proof with wrong store prefix
+		{"wrong root", []byte("WRONGROOT"), []string{suite.storeKey.Name(), "MYABSENTKEY"}, func() {}, false}, // invalid proof with wrong root
+		{"nil root", []byte(nil), []string{suite.storeKey.Name(), "MYABSENTKEY"}, func() {}, false},           // invalid proof with nil root
+		{"proof is wrong length", cid.Hash, []string{suite.storeKey.Name(), "MYKEY"}, func() {
 			proof = types.MerkleProof{
 				Proofs: proof.Proofs[1:],
 			}
@@ -114,7 +119,9 @@ func (s *MerkleTestSuite) TestVerifyNonMembership() {
 	}
 
 	for i, tc := range cases {
-		s.Run(tc.name, func() {
+		tc := tc
+
+		suite.Run(tc.name, func() {
 			tc.malleate()
 
 			root := types.NewMerkleRoot(tc.root)
@@ -123,11 +130,11 @@ func (s *MerkleTestSuite) TestVerifyNonMembership() {
 			err := proof.VerifyNonMembership(types.GetSDKSpecs(), &root, path)
 
 			if tc.shouldPass {
-				// nolint: scopelint
-				s.Require().NoError(err, "test case %d should have passed", i)
+				//nolint: scopelint
+				suite.Require().NoError(err, "test case %d should have passed", i)
 			} else {
-				// nolint: scopelint
-				s.Require().Error(err, "test case %d should have failed", i)
+				//nolint: scopelint
+				suite.Require().Error(err, "test case %d should have failed", i)
 			}
 		})
 	}
@@ -136,9 +143,9 @@ func (s *MerkleTestSuite) TestVerifyNonMembership() {
 func TestApplyPrefix(t *testing.T) {
 	prefix := types.NewMerklePrefix([]byte("storePrefixKey"))
 
-	pathBz := []byte("pathone/pathtwo/paththree/key")
-	path := v2.MerklePath{
-		KeyPath: [][]byte{pathBz},
+	pathStr := "pathone/pathtwo/paththree/key"
+	path := types.MerklePath{
+		KeyPath: []string{pathStr},
 	}
 
 	prefixedPath, err := types.ApplyPrefix(prefix, path)
@@ -151,5 +158,5 @@ func TestApplyPrefix(t *testing.T) {
 
 	key1, err := prefixedPath.GetKey(1)
 	require.NoError(t, err, "get key 1 returns error")
-	require.Equal(t, pathBz, key1, "key 1 does not match expected value")
+	require.Equal(t, []byte(pathStr), key1, "key 1 does not match expected value")
 }

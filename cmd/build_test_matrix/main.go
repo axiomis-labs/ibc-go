@@ -1,9 +1,7 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -11,7 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 )
 
@@ -19,7 +17,7 @@ const (
 	testNamePrefix     = "Test"
 	testFileNameSuffix = "_test.go"
 	e2eTestDirectory   = "e2e"
-	// testEntryPointEnv specifies a single test function to run if provided.
+	// testEntryPointEnv specifes a single test function to run if provided.
 	testEntryPointEnv = "TEST_ENTRYPOINT"
 	// testExclusionsEnv is a comma separated list of test function names that will not be included
 	// in the results of this script.
@@ -82,6 +80,15 @@ func getExcludedTestFunctions() []string {
 	return strings.Split(exclusions, ",")
 }
 
+func contains(s string, items []string) bool {
+	for _, elem := range items {
+		if elem == s {
+			return true
+		}
+	}
+	return false
+}
+
 // getGithubActionMatrixForTests returns a json string representing the contents that should go in the matrix
 // field in a github action workflow. This string can be used with `fromJSON(str)` to dynamically build
 // the workflow matrix to include all E2E tests under the e2eRootDirectory directory.
@@ -90,7 +97,7 @@ func getGithubActionMatrixForTests(e2eRootDirectory, testName string, suite stri
 	fset := token.NewFileSet()
 	err := filepath.Walk(e2eRootDirectory, func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
-			return fmt.Errorf("error walking e2e directory: %w", err)
+			return fmt.Errorf("error walking e2e directory: %s", err)
 		}
 
 		// only look at test files
@@ -100,19 +107,19 @@ func getGithubActionMatrixForTests(e2eRootDirectory, testName string, suite stri
 
 		f, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
-			return fmt.Errorf("failed parsing file: %w", err)
+			return fmt.Errorf("failed parsing file: %s", err)
 		}
 
 		suiteNameForFile, testCases, err := extractSuiteAndTestNames(f)
 		if err != nil {
-			return nil
+			return fmt.Errorf("failed extracting test suite name and test cases: %s", err)
 		}
 
-		if testName != "" && slices.Contains(testCases, testName) {
+		if testName != "" && contains(testName, testCases) {
 			testCases = []string{testName}
 		}
 
-		if slices.Contains(excludedItems, suiteNameForFile) {
+		if contains(suiteNameForFile, excludedItems) {
 			return nil
 		}
 
@@ -138,14 +145,9 @@ func getGithubActionMatrixForTests(e2eRootDirectory, testName string, suite stri
 			})
 		}
 	}
-
-	if len(gh.Include) == 0 {
-		return GithubActionTestMatrix{}, errors.New("no test cases found")
-	}
-
 	// Sort the test cases by name so that the order is consistent.
-	slices.SortStableFunc(gh.Include, func(a, b TestSuitePair) int {
-		return cmp.Compare(a.Test, b.Test)
+	sort.SliceStable(gh.Include, func(i, j int) bool {
+		return gh.Include[i].Test < gh.Include[j].Test
 	})
 
 	if testName != "" && len(gh.Include) != 1 {

@@ -3,8 +3,7 @@ package types
 import (
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types/v2"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 // RegisterInterfaces registers the commitment interfaces to protobuf Any.
@@ -21,6 +20,10 @@ func RegisterInterfaces(registry codectypes.InterfaceRegistry) {
 		"ibc.core.commitment.v1.Path",
 		(*exported.Path)(nil),
 	)
+	registry.RegisterInterface(
+		"ibc.core.commitment.v1.Proof",
+		(*exported.Proof)(nil),
+	)
 
 	registry.RegisterImplementations(
 		(*exported.Root)(nil),
@@ -32,6 +35,10 @@ func RegisterInterfaces(registry codectypes.InterfaceRegistry) {
 	)
 	registry.RegisterImplementations(
 		(*exported.Path)(nil),
-		&v2.MerklePath{},
+		&MerklePath{},
+	)
+	registry.RegisterImplementations(
+		(*exported.Proof)(nil),
+		&MerkleProof{},
 	)
 }

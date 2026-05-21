@@ -1,7 +1,6 @@
 package tendermint_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,53 +8,55 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
 
-	tendermint "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
+	tendermint "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
 )
 
 func TestCodecTypeRegistration(t *testing.T) {
 	testCases := []struct {
-		name     string
-		typeURL  string
-		expError error
+		name    string
+		typeURL string
+		expPass bool
 	}{
 		{
 			"success: ClientState",
 			sdk.MsgTypeURL(&tendermint.ClientState{}),
-			nil,
+			true,
 		},
 		{
 			"success: ConsensusState",
 			sdk.MsgTypeURL(&tendermint.ConsensusState{}),
-			nil,
+			true,
 		},
 		{
 			"success: Header",
 			sdk.MsgTypeURL(&tendermint.Header{}),
-			nil,
+			true,
 		},
 		{
 			"success: Misbehaviour",
 			sdk.MsgTypeURL(&tendermint.Misbehaviour{}),
-			nil,
+			true,
 		},
 		{
 			"type not registered on codec",
 			"ibc.invalid.MsgTypeURL",
-			errors.New("unable to resolve type URL ibc.invalid.MsgTypeURL"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
+		tc := tc
+
 		t.Run(tc.name, func(t *testing.T) {
 			encodingCfg := moduletestutil.MakeTestEncodingConfig(tendermint.AppModuleBasic{})
 			msg, err := encodingCfg.Codec.InterfaceRegistry().Resolve(tc.typeURL)
 
-			if tc.expError == nil {
+			if tc.expPass {
 				require.NotNil(t, msg)
 				require.NoError(t, err)
 			} else {
 				require.Nil(t, msg)
-				require.ErrorContains(t, err, tc.expError.Error())
+				require.Error(t, err)
 			}
 		})
 	}

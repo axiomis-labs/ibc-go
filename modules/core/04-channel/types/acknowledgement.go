@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	errorsmod "cosmossdk.io/errors"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
 const (
@@ -33,7 +35,7 @@ func NewErrorAcknowledgementWithCodespace(err error) Acknowledgement {
 	// The ABCI code is included in the abcitypes.ResponseDeliverTx hash
 	// constructed in Tendermint and is therefore deterministic.
 	// However, a code without codespace is incomplete information (e.g. sdk/5 and wasm/5 are
-	// different errors). We add this codespace here, in order to provide a meaningful error
+	// different errors). We add this codespace here, in oder to provide a meaningful error
 	// identifier which means changing the codespace of an error becomes a consensus breaking change.
 	codespace, code, _ := errorsmod.ABCIInfo(err, false)
 
@@ -51,7 +53,7 @@ func NewErrorAcknowledgementWithCodespace(err error) Acknowledgement {
 func NewErrorAcknowledgement(err error) Acknowledgement {
 	// the ABCI code is included in the abcitypes.ResponseDeliverTx hash
 	// constructed in Tendermint and is therefore deterministic
-	_, code, _ := errorsmod.ABCIInfo(err, false) // discard non-deterministic codespace and log values
+	_, code, _ := errorsmod.ABCIInfo(err, false) // discard non-determinstic codespace and log values
 
 	return Acknowledgement{
 		Response: &Acknowledgement_Error{
@@ -88,5 +90,5 @@ func (ack Acknowledgement) Success() bool {
 // Acknowledgement implements the Acknowledgement interface. It returns the
 // acknowledgement serialised using JSON.
 func (ack Acknowledgement) Acknowledgement() []byte {
-	return SubModuleCdc.MustMarshalJSON(&ack)
+	return sdk.MustSortJSON(SubModuleCdc.MustMarshalJSON(&ack))
 }

@@ -1,27 +1,26 @@
 package solomachine_test
 
 import (
-	"errors"
-
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
-	solomachine "github.com/cosmos/ibc-go/v11/modules/light-clients/06-solomachine"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-func (s *SoloMachineTestSuite) TestHeaderValidateBasic() {
+func (suite *SoloMachineTestSuite) TestHeaderValidateBasic() {
 	// test singlesig and multisig public keys
-	for _, sm := range []*ibctesting.Solomachine{s.solomachine, s.solomachineMulti} {
+	for _, sm := range []*ibctesting.Solomachine{suite.solomachine, suite.solomachineMulti} {
+
 		header := sm.CreateHeader(sm.Diversifier)
 
 		cases := []struct {
-			name   string
-			header *solomachine.Header
-			expErr error
+			name    string
+			header  *solomachine.Header
+			expPass bool
 		}{
 			{
 				"valid header",
 				header,
-				nil,
+				true,
 			},
 			{
 				"timestamp is zero",
@@ -31,7 +30,7 @@ func (s *SoloMachineTestSuite) TestHeaderValidateBasic() {
 					NewPublicKey:   header.NewPublicKey,
 					NewDiversifier: header.NewDiversifier,
 				},
-				errors.New("timestamp cannot be zero: invalid client header"),
+				false,
 			},
 			{
 				"signature is empty",
@@ -41,7 +40,7 @@ func (s *SoloMachineTestSuite) TestHeaderValidateBasic() {
 					NewPublicKey:   header.NewPublicKey,
 					NewDiversifier: header.NewDiversifier,
 				},
-				errors.New("signature cannot be empty: invalid client header"),
+				false,
 			},
 			{
 				"diversifier contains only spaces",
@@ -51,7 +50,7 @@ func (s *SoloMachineTestSuite) TestHeaderValidateBasic() {
 					NewPublicKey:   header.NewPublicKey,
 					NewDiversifier: " ",
 				},
-				errors.New("diversifier cannot contain only spaces: invalid client header"),
+				false,
 			},
 			{
 				"public key is nil",
@@ -61,21 +60,22 @@ func (s *SoloMachineTestSuite) TestHeaderValidateBasic() {
 					NewPublicKey:   nil,
 					NewDiversifier: header.NewDiversifier,
 				},
-				errors.New("new public key cannot be empty: invalid client header"),
+				false,
 			},
 		}
 
-		s.Require().Equal(exported.Solomachine, header.ClientType())
+		suite.Require().Equal(exported.Solomachine, header.ClientType())
 
 		for _, tc := range cases {
-			s.Run(tc.name, func() {
+			tc := tc
+
+			suite.Run(tc.name, func() {
 				err := tc.header.ValidateBasic()
 
-				if tc.expErr == nil {
-					s.Require().NoError(err)
+				if tc.expPass {
+					suite.Require().NoError(err)
 				} else {
-					s.Require().Error(err)
-					s.Require().ErrorContains(err, tc.expErr.Error())
+					suite.Require().Error(err)
 				}
 			})
 		}

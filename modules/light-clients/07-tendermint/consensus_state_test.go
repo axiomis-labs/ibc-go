@@ -1,17 +1,14 @@
 package tendermint_test
 
 import (
-	"crypto/sha256"
 	"time"
 
-	commitmenttypes "github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibctm "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
 )
 
-var validRoot = sha256.Sum256([]byte("app_hash"))
-
-func (s *TendermintTestSuite) TestConsensusStateValidateBasic() {
+func (suite *TendermintTestSuite) TestConsensusStateValidateBasic() {
 	testCases := []struct {
 		msg            string
 		consensusState *ibctm.ConsensusState
@@ -20,44 +17,44 @@ func (s *TendermintTestSuite) TestConsensusStateValidateBasic() {
 		{
 			"success",
 			&ibctm.ConsensusState{
-				Timestamp:          s.now,
-				Root:               commitmenttypes.NewMerkleRoot(validRoot[:]),
-				NextValidatorsHash: s.valsHash,
+				Timestamp:          suite.now,
+				Root:               commitmenttypes.NewMerkleRoot([]byte("app_hash")),
+				NextValidatorsHash: suite.valsHash,
 			},
 			true,
 		},
 		{
 			"success with sentinel",
 			&ibctm.ConsensusState{
-				Timestamp:          s.now,
+				Timestamp:          suite.now,
 				Root:               commitmenttypes.NewMerkleRoot([]byte(ibctm.SentinelRoot)),
-				NextValidatorsHash: s.valsHash,
+				NextValidatorsHash: suite.valsHash,
 			},
 			true,
 		},
 		{
 			"root is nil",
 			&ibctm.ConsensusState{
-				Timestamp:          s.now,
+				Timestamp:          suite.now,
 				Root:               commitmenttypes.MerkleRoot{},
-				NextValidatorsHash: s.valsHash,
+				NextValidatorsHash: suite.valsHash,
 			},
 			false,
 		},
 		{
 			"root is empty",
 			&ibctm.ConsensusState{
-				Timestamp:          s.now,
+				Timestamp:          suite.now,
 				Root:               commitmenttypes.MerkleRoot{},
-				NextValidatorsHash: s.valsHash,
+				NextValidatorsHash: suite.valsHash,
 			},
 			false,
 		},
 		{
 			"nextvalshash is invalid",
 			&ibctm.ConsensusState{
-				Timestamp:          s.now,
-				Root:               commitmenttypes.NewMerkleRoot(validRoot[:]),
+				Timestamp:          suite.now,
+				Root:               commitmenttypes.NewMerkleRoot([]byte("app_hash")),
 				NextValidatorsHash: []byte("hi"),
 			},
 			false,
@@ -67,24 +64,26 @@ func (s *TendermintTestSuite) TestConsensusStateValidateBasic() {
 			"timestamp is zero",
 			&ibctm.ConsensusState{
 				Timestamp:          time.Time{},
-				Root:               commitmenttypes.NewMerkleRoot(validRoot[:]),
-				NextValidatorsHash: s.valsHash,
+				Root:               commitmenttypes.NewMerkleRoot([]byte("app_hash")),
+				NextValidatorsHash: suite.valsHash,
 			},
 			false,
 		},
 	}
 
 	for i, tc := range testCases {
-		s.Run(tc.msg, func() {
+		tc := tc
+
+		suite.Run(tc.msg, func() {
 			// check just to increase coverage
-			s.Require().Equal(exported.Tendermint, tc.consensusState.ClientType())
-			s.Require().Equal(tc.consensusState.GetRoot(), tc.consensusState.Root)
+			suite.Require().Equal(exported.Tendermint, tc.consensusState.ClientType())
+			suite.Require().Equal(tc.consensusState.GetRoot(), tc.consensusState.Root)
 
 			err := tc.consensusState.ValidateBasic()
 			if tc.expectPass {
-				s.Require().NoError(err, "valid test case %d failed: %s", i, tc.msg)
+				suite.Require().NoError(err, "valid test case %d failed: %s", i, tc.msg)
 			} else {
-				s.Require().Error(err, "invalid test case %d passed: %s", i, tc.msg)
+				suite.Require().Error(err, "invalid test case %d passed: %s", i, tc.msg)
 			}
 		})
 	}

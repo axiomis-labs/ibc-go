@@ -1,12 +1,13 @@
 package cli
 
 import (
-	"encoding/base64"
 	"fmt"
 	"os"
 	"strconv"
 
 	"github.com/spf13/cobra"
+
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
@@ -17,11 +18,9 @@ import (
 	"github.com/cosmos/cosmos-sdk/version"
 	govcli "github.com/cosmos/cosmos-sdk/x/gov/client/cli"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
-	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	clienttypesv2 "github.com/cosmos/ibc-go/v11/modules/core/02-client/v2/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 const FlagAuthority = "authority"
@@ -47,6 +46,7 @@ func newCreateClientCmd() *cobra.Command {
 			var clientState exported.ClientState
 			clientContentOrFileName := args[0]
 			if err := cdc.UnmarshalInterfaceJSON([]byte(clientContentOrFileName), &clientState); err != nil {
+
 				// check for file path if JSON input is not provided
 				contents, err := os.ReadFile(clientContentOrFileName)
 				if err != nil {
@@ -62,6 +62,7 @@ func newCreateClientCmd() *cobra.Command {
 			var consensusState exported.ConsensusState
 			consensusContentOrFileName := args[1]
 			if err := cdc.UnmarshalInterfaceJSON([]byte(consensusContentOrFileName), &consensusState); err != nil {
+
 				// check for file path if JSON input is not provided
 				contents, err := os.ReadFile(consensusContentOrFileName)
 				if err != nil {
@@ -77,98 +78,6 @@ func newCreateClientCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-
-			return tx.GenerateOrBroadcastTxCLI(clientCtx, cmd.Flags(), msg)
-		},
-	}
-
-	flags.AddTxFlagsToCmd(cmd)
-	return cmd
-}
-
-func newAddCounterpartyCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "add-counterparty [client-id] [counterparty-client-id] [merkle-prefix...]",
-		Short:   "add counterparty to client",
-		Example: fmt.Sprintf("%s tx ibc %s add-counterparty 07-tendermint-0 client-0 \"aWJj\" \"\"", version.AppName, types.SubModuleName),
-		Args:    cobra.MinimumNArgs(3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			clientCtx, err := client.GetClientTxContext(cmd)
-			if err != nil {
-				return err
-			}
-
-			clientID := args[0]
-			counterpartyClientID := args[1]
-
-			var merklePrefix [][]byte
-			for _, base64EncodedPathPart := range args[2:] {
-				pathPart, err := base64.StdEncoding.DecodeString(base64EncodedPathPart)
-				if err != nil {
-					return err
-				}
-				merklePrefix = append(merklePrefix, pathPart)
-			}
-
-			msg := clienttypesv2.NewMsgRegisterCounterparty(clientID, merklePrefix, counterpartyClientID, clientCtx.GetFromAddress().String())
-
-			return tx.GenerateOrBroadcastTxCLI(clientCtx, cmd.Flags(), msg)
-		},
-	}
-
-	flags.AddTxFlagsToCmd(cmd)
-	return cmd
-}
-
-// newDeleteClientCreatorCmd defines the command to delete the client creator for a given client.
-func newDeleteClientCreatorCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "delete-client-creator [client-id]",
-		Short:   "delete the client creator",
-		Example: fmt.Sprintf("%s tx ibc %s delete-client-creator 07-tendermint-0", version.AppName, types.SubModuleName),
-		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			clientCtx, err := client.GetClientTxContext(cmd)
-			if err != nil {
-				return err
-			}
-
-			clientID := args[0]
-
-			msg := types.NewMsgDeleteClientCreator(clientID, clientCtx.GetFromAddress().String())
-
-			return tx.GenerateOrBroadcastTxCLI(clientCtx, cmd.Flags(), msg)
-		},
-	}
-
-	flags.AddTxFlagsToCmd(cmd)
-	return cmd
-}
-
-// newUpdateClientConfigCmd defines the command to update the client config (allowed relayers) for a given client.
-func newUpdateClientConfigCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "update-client-config client-id [allowed-relayer-addresses...]",
-		Short:   "update allowed relayers for a client (replaces existing list, and no addresses means empty list and permissionless relaying)",
-		Example: fmt.Sprintf("%s tx ibc %s update-client-params 08-wasm-0 cosmos123... cosmos456...", version.AppName, types.SubModuleName),
-		Args:    cobra.MinimumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			clientCtx, err := client.GetClientTxContext(cmd)
-			if err != nil {
-				return err
-			}
-
-			clientID := args[0]
-
-			// NOTE: Make sure all fields are gathered from the user for the config objects, as it replaces the entire existing config.
-			// In other words, if we add a new field to the config object, we need to make sure it is gathered here
-			var allowedRelayers []string
-			for _, relayerAddress := range args[1:] {
-				_ = sdk.MustAccAddressFromBech32(relayerAddress)
-				allowedRelayers = append(allowedRelayers, relayerAddress)
-			}
-
-			msg := clienttypesv2.NewMsgUpdateClientConfig(clientID, clientCtx.GetFromAddress().String(), clienttypesv2.NewConfig(allowedRelayers...))
 
 			return tx.GenerateOrBroadcastTxCLI(clientCtx, cmd.Flags(), msg)
 		},
@@ -198,6 +107,7 @@ func newUpdateClientCmd() *cobra.Command {
 			var clientMsg exported.ClientMessage
 			clientMsgContentOrFileName := args[1]
 			if err := cdc.UnmarshalInterfaceJSON([]byte(clientMsgContentOrFileName), &clientMsg); err != nil {
+
 				// check for file path if JSON input is not provided
 				contents, err := os.ReadFile(clientMsgContentOrFileName)
 				if err != nil {
@@ -210,6 +120,53 @@ func newUpdateClientCmd() *cobra.Command {
 			}
 
 			msg, err := types.NewMsgUpdateClient(clientID, clientMsg, clientCtx.GetFromAddress().String())
+			if err != nil {
+				return err
+			}
+
+			return tx.GenerateOrBroadcastTxCLI(clientCtx, cmd.Flags(), msg)
+		},
+	}
+
+	flags.AddTxFlagsToCmd(cmd)
+	return cmd
+}
+
+// newSubmitMisbehaviourCmd defines the command to submit a misbehaviour to prevent
+// future updates.
+// Deprecated: NewSubmitMisbehaviourCmd is deprecated and will be removed in a future release.
+// Please use NewUpdateClientCmd instead.
+func newSubmitMisbehaviourCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "misbehaviour [clientID] [path/to/misbehaviour.json]",
+		Short:   "submit a client misbehaviour",
+		Long:    "submit a client misbehaviour to prevent future updates",
+		Example: fmt.Sprintf("%s tx ibc %s misbehaviour [clientID] [path/to/misbehaviour.json] --from node0 --home ../node0/<app>cli --chain-id $CID", version.AppName, types.SubModuleName),
+		Args:    cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			clientCtx, err := client.GetClientTxContext(cmd)
+			if err != nil {
+				return err
+			}
+			cdc := codec.NewProtoCodec(clientCtx.InterfaceRegistry)
+
+			var misbehaviour exported.ClientMessage
+			clientID := args[0]
+			misbehaviourContentOrFileName := args[1]
+			if err := cdc.UnmarshalInterfaceJSON([]byte(misbehaviourContentOrFileName), &misbehaviour); err != nil {
+
+				// check for file path if JSON input is not provided
+				contents, err := os.ReadFile(misbehaviourContentOrFileName)
+				if err != nil {
+					return fmt.Errorf("neither JSON input nor path to .json file for misbehaviour were provided: %w", err)
+				}
+
+				if err := cdc.UnmarshalInterfaceJSON(contents, &misbehaviour); err != nil {
+					return fmt.Errorf("error unmarshalling misbehaviour file: %w", err)
+				}
+			}
+
+			msg, err := types.NewMsgSubmitMisbehaviour(clientID, misbehaviour, clientCtx.GetFromAddress().String())
 			if err != nil {
 				return err
 			}
@@ -244,6 +201,7 @@ func newUpgradeClientCmd() *cobra.Command {
 			var clientState exported.ClientState
 			clientContentOrFileName := args[1]
 			if err := cdc.UnmarshalInterfaceJSON([]byte(clientContentOrFileName), &clientState); err != nil {
+
 				// check for file path if JSON input is not provided
 				contents, err := os.ReadFile(clientContentOrFileName)
 				if err != nil {
@@ -259,6 +217,7 @@ func newUpgradeClientCmd() *cobra.Command {
 			var consensusState exported.ConsensusState
 			consensusContentOrFileName := args[2]
 			if err := cdc.UnmarshalInterfaceJSON([]byte(consensusContentOrFileName), &consensusState); err != nil {
+
 				// check for file path if JSON input is not provided
 				contents, err := os.ReadFile(consensusContentOrFileName)
 				if err != nil {
@@ -442,6 +401,7 @@ func newScheduleIBCUpgradeProposalCmd() *cobra.Command {
 			var clientState exported.ClientState
 			clientContentOrFileName := args[2]
 			if err := cdc.UnmarshalInterfaceJSON([]byte(clientContentOrFileName), &clientState); err != nil {
+
 				// check for file path if JSON input is not provided
 				contents, err := os.ReadFile(clientContentOrFileName)
 				if err != nil {

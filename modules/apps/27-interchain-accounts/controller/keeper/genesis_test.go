@@ -1,15 +1,15 @@
 package keeper_test
 
 import (
-	"github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/controller/keeper"
-	"github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/controller/types"
-	genesistypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/genesis/types"
-	icatypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/keeper"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/types"
+	genesistypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/genesis/types"
+	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-func (s *KeeperTestSuite) TestInitGenesis() {
+func (suite *KeeperTestSuite) TestInitGenesis() {
 	ports := []string{"port1", "port2", "port3"}
 
 	testCases := []struct {
@@ -19,9 +19,17 @@ func (s *KeeperTestSuite) TestInitGenesis() {
 		{
 			"success", func() {},
 		},
+		{
+			"success: capabilities already initialized for first port",
+			func() {
+				capability := suite.chainA.GetSimApp().IBCKeeper.PortKeeper.BindPort(suite.chainA.GetContext(), ports[0])
+				err := suite.chainA.GetSimApp().ICAControllerKeeper.ClaimCapability(suite.chainA.GetContext(), capability, host.PortPath(ports[0]))
+				suite.Require().NoError(err)
+			},
+		},
 	}
 
-	interchainAccAddr := icatypes.GenerateAddress(s.chainB.GetContext(), ibctesting.FirstConnectionID, TestPortID)
+	interchainAccAddr := icatypes.GenerateAddress(suite.chainB.GetContext(), ibctesting.FirstConnectionID, TestPortID)
 	genesisState := genesistypes.ControllerGenesisState{
 		ActiveChannels: []genesistypes.ActiveChannel{
 			{
@@ -47,64 +55,68 @@ func (s *KeeperTestSuite) TestInitGenesis() {
 		Ports: ports,
 	}
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest()
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
 
 			tc.malleate()
 
-			keeper.InitGenesis(s.chainA.GetContext(), *s.chainA.GetSimApp().ICAControllerKeeper, genesisState)
+			keeper.InitGenesis(suite.chainA.GetContext(), suite.chainA.GetSimApp().ICAControllerKeeper, genesisState)
 
-			channelID, found := s.chainA.GetSimApp().ICAControllerKeeper.GetActiveChannelID(s.chainA.GetContext(), ibctesting.FirstConnectionID, TestPortID)
-			s.Require().True(found)
-			s.Require().Equal(ibctesting.FirstChannelID, channelID)
+			channelID, found := suite.chainA.GetSimApp().ICAControllerKeeper.GetActiveChannelID(suite.chainA.GetContext(), ibctesting.FirstConnectionID, TestPortID)
+			suite.Require().True(found)
+			suite.Require().Equal(ibctesting.FirstChannelID, channelID)
 
-			isMiddlewareEnabled := s.chainA.GetSimApp().ICAControllerKeeper.IsMiddlewareEnabled(s.chainA.GetContext(), TestPortID, ibctesting.FirstConnectionID)
-			s.Require().True(isMiddlewareEnabled)
+			isMiddlewareEnabled := suite.chainA.GetSimApp().ICAControllerKeeper.IsMiddlewareEnabled(suite.chainA.GetContext(), TestPortID, ibctesting.FirstConnectionID)
+			suite.Require().True(isMiddlewareEnabled)
 
-			isMiddlewareDisabled := s.chainA.GetSimApp().ICAControllerKeeper.IsMiddlewareDisabled(s.chainA.GetContext(), "test-port-1", "connection-1")
-			s.Require().True(isMiddlewareDisabled)
+			isMiddlewareDisabled := suite.chainA.GetSimApp().ICAControllerKeeper.IsMiddlewareDisabled(suite.chainA.GetContext(), "test-port-1", "connection-1")
+			suite.Require().True(isMiddlewareDisabled)
 
-			accountAdrr, found := s.chainA.GetSimApp().ICAControllerKeeper.GetInterchainAccountAddress(s.chainA.GetContext(), ibctesting.FirstConnectionID, TestPortID)
-			s.Require().True(found)
-			s.Require().Equal(interchainAccAddr.String(), accountAdrr)
+			accountAdrr, found := suite.chainA.GetSimApp().ICAControllerKeeper.GetInterchainAccountAddress(suite.chainA.GetContext(), ibctesting.FirstConnectionID, TestPortID)
+			suite.Require().True(found)
+			suite.Require().Equal(interchainAccAddr.String(), accountAdrr)
 
 			expParams := types.NewParams(false)
-			params := s.chainA.GetSimApp().ICAControllerKeeper.GetParams(s.chainA.GetContext())
-			s.Require().Equal(expParams, params)
+			params := suite.chainA.GetSimApp().ICAControllerKeeper.GetParams(suite.chainA.GetContext())
+			suite.Require().Equal(expParams, params)
 
 			for _, port := range ports {
-				store := s.chainA.GetContext().KVStore(s.chainA.GetSimApp().GetKey(types.StoreKey))
-				s.Require().True(store.Has(icatypes.KeyPort(port)))
+				store := suite.chainA.GetContext().KVStore(suite.chainA.GetSimApp().GetKey(types.StoreKey))
+				suite.Require().True(store.Has(icatypes.KeyPort(port)))
+
+				capability, found := suite.chainA.GetSimApp().ScopedICAControllerKeeper.GetCapability(suite.chainA.GetContext(), host.PortPath(port))
+				suite.Require().True(found)
+				suite.Require().NotNil(capability)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestExportGenesis() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		s.SetupTest()
+func (suite *KeeperTestSuite) TestExportGenesis() {
+	suite.SetupTest()
 
-		path := NewICAPath(s.chainA, s.chainB, ordering)
-		path.SetupConnections()
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
 
-		err := SetupICAPath(path, TestOwnerAddress)
-		s.Require().NoError(err)
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
 
-		interchainAccAddr, exists := s.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(s.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
-		s.Require().True(exists)
+	interchainAccAddr, exists := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(suite.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
+	suite.Require().True(exists)
 
-		genesisState := keeper.ExportGenesis(s.chainA.GetContext(), *s.chainA.GetSimApp().ICAControllerKeeper)
+	genesisState := keeper.ExportGenesis(suite.chainA.GetContext(), suite.chainA.GetSimApp().ICAControllerKeeper)
 
-		s.Require().Equal(path.EndpointA.ChannelID, genesisState.ActiveChannels[0].ChannelId)
-		s.Require().Equal(path.EndpointA.ChannelConfig.PortID, genesisState.ActiveChannels[0].PortId)
-		s.Require().True(genesisState.ActiveChannels[0].IsMiddlewareEnabled)
+	suite.Require().Equal(path.EndpointA.ChannelID, genesisState.ActiveChannels[0].ChannelId)
+	suite.Require().Equal(path.EndpointA.ChannelConfig.PortID, genesisState.ActiveChannels[0].PortId)
+	suite.Require().True(genesisState.ActiveChannels[0].IsMiddlewareEnabled)
 
-		s.Require().Equal(interchainAccAddr, genesisState.InterchainAccounts[0].AccountAddress)
-		s.Require().Equal(path.EndpointA.ChannelConfig.PortID, genesisState.InterchainAccounts[0].PortId)
+	suite.Require().Equal(interchainAccAddr, genesisState.InterchainAccounts[0].AccountAddress)
+	suite.Require().Equal(path.EndpointA.ChannelConfig.PortID, genesisState.InterchainAccounts[0].PortId)
 
-		s.Require().Equal([]string{TestPortID}, genesisState.GetPorts())
+	suite.Require().Equal([]string{TestPortID}, genesisState.GetPorts())
 
-		expParams := types.DefaultParams()
-		s.Require().Equal(expParams, genesisState.GetParams())
-	}
+	expParams := types.DefaultParams()
+	suite.Require().Equal(expParams, genesisState.GetParams())
 }

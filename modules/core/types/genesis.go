@@ -3,11 +3,9 @@ package types
 import (
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	clientv2types "github.com/cosmos/ibc-go/v11/modules/core/02-client/v2/types"
-	connectiontypes "github.com/cosmos/ibc-go/v11/modules/core/03-connection/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	channelv2types "github.com/cosmos/ibc-go/v11/modules/core/04-channel/v2/types"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	connectiontypes "github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
 )
 
 var _ codectypes.UnpackInterfacesMessage = (*GenesisState)(nil)
@@ -16,10 +14,8 @@ var _ codectypes.UnpackInterfacesMessage = (*GenesisState)(nil)
 func DefaultGenesisState() *GenesisState {
 	return &GenesisState{
 		ClientGenesis:     clienttypes.DefaultGenesisState(),
-		ClientV2Genesis:   clientv2types.DefaultGenesisState(),
 		ConnectionGenesis: connectiontypes.DefaultGenesisState(),
 		ChannelGenesis:    channeltypes.DefaultGenesisState(),
-		ChannelV2Genesis:  channelv2types.DefaultGenesisState(),
 	}
 }
 
@@ -35,17 +31,9 @@ func (gs *GenesisState) Validate() error {
 		return err
 	}
 
-	if err := gs.ClientV2Genesis.Validate(); err != nil {
-		return err
-	}
-
 	if err := gs.ConnectionGenesis.Validate(); err != nil {
 		return err
 	}
 
-	if err := gs.ChannelGenesis.Validate(); err != nil {
-		return err
-	}
-
-	return gs.ChannelV2Genesis.Validate()
+	return gs.ChannelGenesis.Validate()
 }

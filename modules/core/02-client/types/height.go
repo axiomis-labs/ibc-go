@@ -11,8 +11,8 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 var _ exported.Height = (*Height)(nil)
@@ -102,8 +102,8 @@ func (h Height) String() string {
 }
 
 // Decrement will return a new height with the RevisionHeight decremented
-// If the RevisionHeight is already at lowest value (1), then false success flag is returned
-func (h Height) Decrement() (exported.Height, bool) {
+// If the RevisionHeight is already at lowest value (1), then false success flag is returend
+func (h Height) Decrement() (decremented exported.Height, success bool) {
 	if h.RevisionHeight == 0 {
 		return Height{}, false
 	}
@@ -161,11 +161,11 @@ func SetRevisionNumber(chainID string, revision uint64) (string, error) {
 
 	splitStr := strings.Split(chainID, "-")
 	// swap out revision number with given revision
-	splitStr[len(splitStr)-1] = strconv.FormatUint(revision, 10)
+	splitStr[len(splitStr)-1] = strconv.Itoa(int(revision))
 	return strings.Join(splitStr, "-"), nil
 }
 
-// ParseChainID is a utility function that returns a revision number from the given ChainID.
+// ParseChainID is a utility function that returns an revision number from the given ChainID.
 // ParseChainID attempts to parse a chain id in the format: `{chainID}-{revision}`
 // and return the revisionnumber as a uint64.
 // If the chainID is not in the expected format, a default revision value of 0 is returned.

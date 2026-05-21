@@ -5,43 +5,43 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 )
 
 func TestValidateGenesis(t *testing.T) {
 	testCases := []struct {
 		name     string
 		genState *types.GenesisState
-		expErr   error
+		expPass  bool
 	}{
 		{
 			name:     "default",
 			genState: types.DefaultGenesisState(),
-			expErr:   nil,
+			expPass:  true,
 		},
 		{
 			"valid genesis",
 			&types.GenesisState{
 				PortId: "portidone",
 			},
-			nil,
+			true,
 		},
 		{
 			"invalid client",
 			&types.GenesisState{
 				PortId: "(INVALIDPORT)",
 			},
-			host.ErrInvalidID,
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
+		tc := tc
 		err := tc.genState.Validate()
-		if tc.expErr == nil {
+		if tc.expPass {
 			require.NoError(t, err, tc.name)
 		} else {
-			require.ErrorIs(t, err, tc.expErr, tc.name)
+			require.Error(t, err, tc.name)
 		}
 	}
 }

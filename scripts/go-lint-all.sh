@@ -7,14 +7,10 @@ export REPO_ROOT
 
 lint_module() {
   local root="$1"
-  local dirname="$(dirname "$root")"
-  echo "Linting $1"
   shift
-  set -x
-  cd $dirname &&
+  cd "$(dirname "$root")" &&
+    echo "linting $(grep "^module" go.mod) [$(date -Iseconds -u)]" &&
     golangci-lint run ./... -c "${REPO_ROOT}/.golangci.yml" "$@"
-  set +x
-
 }
 export -f lint_module
 

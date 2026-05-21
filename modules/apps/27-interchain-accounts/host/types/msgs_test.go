@@ -6,45 +6,45 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
 
-	ica "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts"
-	"github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/host/types"
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/host/types"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 func TestMsgUpdateParamsValidateBasic(t *testing.T) {
 	testCases := []struct {
-		name   string
-		msg    *types.MsgUpdateParams
-		expErr error
+		name    string
+		msg     *types.MsgUpdateParams
+		expPass bool
 	}{
 		{
 			"success: valid signer address",
 			types.NewMsgUpdateParams(sdk.AccAddress(ibctesting.TestAccAddress).String(), types.DefaultParams()),
-			nil,
+			true,
 		},
 		{
 			"failure: invalid signer address",
 			types.NewMsgUpdateParams("signer", types.DefaultParams()),
-			ibcerrors.ErrInvalidAddress,
+			false,
 		},
 		{
 			"failure: invalid allowed message",
 			types.NewMsgUpdateParams("signer", types.Params{
 				AllowMessages: []string{""},
 			}),
-			ibcerrors.ErrInvalidAddress,
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
+		tc := tc
+
 		err := tc.msg.ValidateBasic()
-		if tc.expErr == nil {
+		if tc.expPass {
 			require.NoError(t, err)
 		} else {
-			require.ErrorIs(t, err, tc.expErr)
+			require.Error(t, err)
 		}
 	}
 }
@@ -53,27 +53,28 @@ func TestMsgUpdateParamsGetSigners(t *testing.T) {
 	testCases := []struct {
 		name    string
 		address sdk.AccAddress
-		errMsg  string
+		expPass bool
 	}{
-		{"success: valid address", sdk.AccAddress(ibctesting.TestAccAddress), ""},
-		{"failure: nil address", nil, "empty address string is not allowed"},
+		{"success: valid address", sdk.AccAddress(ibctesting.TestAccAddress), true},
+		{"failure: nil address", nil, false},
 	}
 
 	for _, tc := range testCases {
+		tc := tc
+
 		msg := types.NewMsgUpdateParams(tc.address.String(), types.DefaultParams())
-		encodingCfg := moduletestutil.MakeTestEncodingConfig(ica.AppModuleBasic{})
-		signers, _, err := encodingCfg.Codec.GetMsgV1Signers(msg)
-		if tc.errMsg == "" {
-			require.NoError(t, err)
-			require.Equal(t, tc.address.Bytes(), signers[0])
+		if tc.expPass {
+			require.Equal(t, []sdk.AccAddress{tc.address}, msg.GetSigners())
 		} else {
-			require.ErrorContains(t, err, tc.errMsg)
+			require.Panics(t, func() {
+				msg.GetSigners()
+			})
 		}
 	}
 }
 
 func TestMsgModuleQuerySafeValidateBasic(t *testing.T) {
-	queryRequest := types.QueryRequest{
+	queryRequest := &types.QueryRequest{
 		Path: "/cosmos.bank.v1beta1.Query/Balance",
 		Data: []byte{},
 	}
@@ -85,32 +86,33 @@ func TestMsgModuleQuerySafeValidateBasic(t *testing.T) {
 	}{
 		{
 			"success: valid signer address",
-			types.NewMsgModuleQuerySafe(sdk.AccAddress(ibctesting.TestAccAddress).String(), []types.QueryRequest{queryRequest}),
+			types.NewMsgModuleQuerySafe(sdk.AccAddress(ibctesting.TestAccAddress).String(), []*types.QueryRequest{queryRequest}),
 			nil,
 		},
 		{
 			"failure: invalid signer address",
-			types.NewMsgModuleQuerySafe("signer", []types.QueryRequest{queryRequest}),
+			types.NewMsgModuleQuerySafe("signer", []*types.QueryRequest{queryRequest}),
 			ibcerrors.ErrInvalidAddress,
 		},
 		{
 			"failure: empty query requests",
-			types.NewMsgModuleQuerySafe(sdk.AccAddress(ibctesting.TestAccAddress).String(), []types.QueryRequest{}),
+			types.NewMsgModuleQuerySafe(sdk.AccAddress(ibctesting.TestAccAddress).String(), []*types.QueryRequest{}),
 			ibcerrors.ErrInvalidRequest,
 		},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.msg.ValidateBasic()
+		tc := tc
 
-			if tc.expErr == nil {
-				require.NoError(t, err)
-			} else {
-				require.Error(t, err)
-				require.ErrorIs(t, err, tc.expErr)
-			}
-		})
+		err := tc.msg.ValidateBasic()
+
+		expPass := tc.expErr == nil
+		if expPass {
+			require.NoError(t, err)
+		} else {
+			require.Error(t, err)
+			require.ErrorIs(t, err, tc.expErr)
+		}
 	}
 }
 
@@ -118,23 +120,22 @@ func TestMsgModuleQuerySafeGetSigners(t *testing.T) {
 	testCases := []struct {
 		name    string
 		address sdk.AccAddress
-		errMsg  string
+		expPass bool
 	}{
-		{"success: valid address", sdk.AccAddress(ibctesting.TestAccAddress), ""},
-		{"failure: nil address", nil, "empty address string is not allowed"},
+		{"success: valid address", sdk.AccAddress(ibctesting.TestAccAddress), true},
+		{"failure: nil address", nil, false},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			msg := types.NewMsgModuleQuerySafe(tc.address.String(), []types.QueryRequest{})
-			encodingCfg := moduletestutil.MakeTestEncodingConfig(ica.AppModuleBasic{})
-			signers, _, err := encodingCfg.Codec.GetMsgV1Signers(msg)
-			if tc.errMsg == "" {
-				require.NoError(t, err)
-				require.Equal(t, tc.address.Bytes(), signers[0])
-			} else {
-				require.ErrorContains(t, err, tc.errMsg)
-			}
-		})
+		tc := tc
+
+		msg := types.NewMsgModuleQuerySafe(tc.address.String(), []*types.QueryRequest{})
+		if tc.expPass {
+			require.Equal(t, []sdk.AccAddress{tc.address}, msg.GetSigners())
+		} else {
+			require.Panics(t, func() {
+				msg.GetSigners()
+			})
+		}
 	}
 }

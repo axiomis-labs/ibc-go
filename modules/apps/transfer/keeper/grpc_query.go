@@ -9,76 +9,74 @@ import (
 	"google.golang.org/grpc/status"
 
 	errorsmod "cosmossdk.io/errors"
+	"cosmossdk.io/store/prefix"
 
-	"github.com/cosmos/cosmos-sdk/runtime"
-	"github.com/cosmos/cosmos-sdk/store/v2/prefix"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
 
-	"github.com/cosmos/ibc-go/v11/internal/validate"
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 )
 
 var _ types.QueryServer = (*Keeper)(nil)
 
-// Denom implements the Query/Denom gRPC method
-func (k *Keeper) Denom(goCtx context.Context, req *types.QueryDenomRequest) (*types.QueryDenomResponse, error) {
+// DenomTrace implements the Query/DenomTrace gRPC method
+func (k Keeper) DenomTrace(c context.Context, req *types.QueryDenomTraceRequest) (*types.QueryDenomTraceResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
-
-	ctx := sdk.UnwrapSDKContext(goCtx)
 
 	hash, err := types.ParseHexHash(strings.TrimPrefix(req.Hash, "ibc/"))
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("invalid denom trace hash: %s, error: %s", hash.String(), err))
 	}
 
-	denom, found := k.GetDenom(ctx, hash)
+	ctx := sdk.UnwrapSDKContext(c)
+	denomTrace, found := k.GetDenomTrace(ctx, hash)
 	if !found {
 		return nil, status.Error(
 			codes.NotFound,
-			errorsmod.Wrap(types.ErrDenomNotFound, req.Hash).Error(),
+			errorsmod.Wrap(types.ErrTraceNotFound, req.Hash).Error(),
 		)
 	}
 
-	return &types.QueryDenomResponse{
-		Denom: &denom,
+	return &types.QueryDenomTraceResponse{
+		DenomTrace: &denomTrace,
 	}, nil
 }
 
-// Denoms implements the Query/Denoms gRPC method
-func (k *Keeper) Denoms(ctx context.Context, req *types.QueryDenomsRequest) (*types.QueryDenomsResponse, error) {
+// DenomTraces implements the Query/DenomTraces gRPC method
+func (k Keeper) DenomTraces(c context.Context, req *types.QueryDenomTracesRequest) (*types.QueryDenomTracesResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
 
-	var denoms types.Denoms
-	store := prefix.NewStore(runtime.KVStoreAdapter(k.storeService.OpenKVStore(ctx)), types.DenomKey)
+	ctx := sdk.UnwrapSDKContext(c)
+
+	var traces types.Traces
+	store := prefix.NewStore(ctx.KVStore(k.storeKey), types.DenomTraceKey)
 
 	pageRes, err := query.Paginate(store, req.Pagination, func(_, value []byte) error {
-		var denom types.Denom
-		if err := k.cdc.Unmarshal(value, &denom); err != nil {
+		result, err := k.UnmarshalDenomTrace(value)
+		if err != nil {
 			return err
 		}
 
-		denoms = append(denoms, denom)
+		traces = append(traces, result)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return &types.QueryDenomsResponse{
-		Denoms:     denoms.Sort(),
-		Pagination: pageRes,
+	return &types.QueryDenomTracesResponse{
+		DenomTraces: traces.Sort(),
+		Pagination:  pageRes,
 	}, nil
 }
 
 // Params implements the Query/Params gRPC method
-func (k *Keeper) Params(goCtx context.Context, _ *types.QueryParamsRequest) (*types.QueryParamsResponse, error) {
-	ctx := sdk.UnwrapSDKContext(goCtx)
+func (k Keeper) Params(c context.Context, _ *types.QueryParamsRequest) (*types.QueryParamsResponse, error) {
+	ctx := sdk.UnwrapSDKContext(c)
 	params := k.GetParams(ctx)
 
 	return &types.QueryParamsResponse{
@@ -87,25 +85,24 @@ func (k *Keeper) Params(goCtx context.Context, _ *types.QueryParamsRequest) (*ty
 }
 
 // DenomHash implements the Query/DenomHash gRPC method
-func (k *Keeper) DenomHash(goCtx context.Context, req *types.QueryDenomHashRequest) (*types.QueryDenomHashResponse, error) {
+func (k Keeper) DenomHash(c context.Context, req *types.QueryDenomHashRequest) (*types.QueryDenomHashResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
 
-	ctx := sdk.UnwrapSDKContext(goCtx)
-
-	// Convert given request trace path to Denom struct to confirm the path in a valid denom trace format
-	denom := types.ExtractDenomFromPath(req.Trace)
-	if err := denom.Validate(); err != nil {
+	// Convert given request trace path to DenomTrace struct to confirm the path in a valid denom trace format
+	denomTrace := types.ParseDenomTrace(req.Trace)
+	if err := denomTrace.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
-	denomHash := denom.Hash()
-	found := k.HasDenom(ctx, denomHash)
+	ctx := sdk.UnwrapSDKContext(c)
+	denomHash := denomTrace.Hash()
+	found := k.HasDenomTrace(ctx, denomHash)
 	if !found {
 		return nil, status.Error(
 			codes.NotFound,
-			errorsmod.Wrap(types.ErrDenomNotFound, req.Trace).Error(),
+			errorsmod.Wrap(types.ErrTraceNotFound, req.Trace).Error(),
 		)
 	}
 
@@ -115,25 +112,12 @@ func (k *Keeper) DenomHash(goCtx context.Context, req *types.QueryDenomHashReque
 }
 
 // EscrowAddress implements the EscrowAddress gRPC method
-func (k *Keeper) EscrowAddress(goCtx context.Context, req *types.QueryEscrowAddressRequest) (*types.QueryEscrowAddressResponse, error) {
+func (Keeper) EscrowAddress(c context.Context, req *types.QueryEscrowAddressRequest) (*types.QueryEscrowAddressResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
 
-	ctx := sdk.UnwrapSDKContext(goCtx)
-
 	addr := types.GetEscrowAddress(req.PortId, req.ChannelId)
-
-	if err := validate.GRPCRequest(req.PortId, req.ChannelId); err != nil {
-		return nil, err
-	}
-
-	if !k.channelKeeper.HasChannel(ctx, req.PortId, req.ChannelId) {
-		return nil, status.Error(
-			codes.NotFound,
-			errorsmod.Wrapf(channeltypes.ErrChannelNotFound, "port ID (%s) channel ID (%s)", req.PortId, req.ChannelId).Error(),
-		)
-	}
 
 	return &types.QueryEscrowAddressResponse{
 		EscrowAddress: addr.String(),
@@ -141,12 +125,12 @@ func (k *Keeper) EscrowAddress(goCtx context.Context, req *types.QueryEscrowAddr
 }
 
 // TotalEscrowForDenom implements the TotalEscrowForDenom gRPC method.
-func (k *Keeper) TotalEscrowForDenom(goCtx context.Context, req *types.QueryTotalEscrowForDenomRequest) (*types.QueryTotalEscrowForDenomResponse, error) {
+func (k Keeper) TotalEscrowForDenom(c context.Context, req *types.QueryTotalEscrowForDenomRequest) (*types.QueryTotalEscrowForDenomResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
 
-	ctx := sdk.UnwrapSDKContext(goCtx)
+	ctx := sdk.UnwrapSDKContext(c)
 
 	if err := sdk.ValidateDenom(req.Denom); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())

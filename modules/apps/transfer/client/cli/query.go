@@ -9,16 +9,16 @@ import (
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/version"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 )
 
-// GetCmdQueryDenom defines the command to query a denomination from a given hash or ibc denom.
-func GetCmdQueryDenom() *cobra.Command {
+// GetCmdQueryDenomTrace defines the command to query a a denomination trace from a given trace hash or ibc denom.
+func GetCmdQueryDenomTrace() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "denom [hash/denom]",
-		Short:   "Query the denom trace info from a given hash or ibc denom",
-		Long:    "Query the denom trace info from a given hash or ibc denom",
-		Example: fmt.Sprintf("%s query ibc-transfer denom 27A6394C3F9FF9C9DCF5DFFADF9BB5FE9A37C7E92B006199894CF1824DF9AC7C", version.AppName),
+		Use:     "denom-trace [hash/denom]",
+		Short:   "Query the denom trace info from a given trace hash or ibc denom",
+		Long:    "Query the denom trace info from a given trace hash or ibc denom",
+		Example: fmt.Sprintf("%s query ibc-transfer denom-trace 27A6394C3F9FF9C9DCF5DFFADF9BB5FE9A37C7E92B006199894CF1824DF9AC7C", version.AppName),
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			clientCtx, err := client.GetClientQueryContext(cmd)
@@ -27,11 +27,11 @@ func GetCmdQueryDenom() *cobra.Command {
 			}
 			queryClient := types.NewQueryClient(clientCtx)
 
-			req := &types.QueryDenomRequest{
+			req := &types.QueryDenomTraceRequest{
 				Hash: args[0],
 			}
 
-			res, err := queryClient.Denom(cmd.Context(), req)
+			res, err := queryClient.DenomTrace(cmd.Context(), req)
 			if err != nil {
 				return err
 			}
@@ -44,13 +44,14 @@ func GetCmdQueryDenom() *cobra.Command {
 	return cmd
 }
 
-// GetCmdQueryDenoms defines the command to query all the denominations that this chain maintains.
-func GetCmdQueryDenoms() *cobra.Command {
+// GetCmdQueryDenomTraces defines the command to query all the denomination trace infos
+// that this chain mantains.
+func GetCmdQueryDenomTraces() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "denoms",
-		Short:   "Query for all token denominations",
-		Long:    "Query for all token denominations",
-		Example: fmt.Sprintf("%s query ibc-transfer denoms", version.AppName),
+		Use:     "denom-traces",
+		Short:   "Query the trace info for all token denominations",
+		Long:    "Query the trace info for all token denominations",
+		Example: fmt.Sprintf("%s query ibc-transfer denom-traces", version.AppName),
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			clientCtx, err := client.GetClientQueryContext(cmd)
@@ -64,11 +65,11 @@ func GetCmdQueryDenoms() *cobra.Command {
 				return err
 			}
 
-			req := &types.QueryDenomsRequest{
+			req := &types.QueryDenomTracesRequest{
 				Pagination: pageReq,
 			}
 
-			res, err := queryClient.Denoms(cmd.Context(), req)
+			res, err := queryClient.DenomTraces(cmd.Context(), req)
 			if err != nil {
 				return err
 			}
@@ -77,7 +78,7 @@ func GetCmdQueryDenoms() *cobra.Command {
 		},
 	}
 	flags.AddQueryFlagsToCmd(cmd)
-	flags.AddPaginationFlagsToCmd(cmd, "denominations")
+	flags.AddPaginationFlagsToCmd(cmd, "denominations trace")
 
 	return cmd
 }
@@ -111,7 +112,7 @@ func GetCmdParams() *cobra.Command {
 	return cmd
 }
 
-// GetCmdQueryEscrowAddress returns the command handler for ibc-transfer parameter querying.
+// GetCmdParams returns the command handler for ibc-transfer parameter querying.
 func GetCmdQueryEscrowAddress() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "escrow-address",

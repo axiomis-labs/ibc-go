@@ -1,26 +1,23 @@
 package keeper_test
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 
 	testifysuite "github.com/stretchr/testify/suite"
 
 	sdkmath "cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/codec"
-	"github.com/cosmos/cosmos-sdk/runtime"
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authkeeper "github.com/cosmos/cosmos-sdk/x/auth/keeper"
-	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 
-	packetforward "github.com/cosmos/ibc-go/v11/modules/apps/packet-forward-middleware"
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/keeper"
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/keeper"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
+	channelkeeper "github.com/cosmos/ibc-go/v8/modules/core/04-channel/keeper"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 type KeeperTestSuite struct {
@@ -34,75 +31,81 @@ type KeeperTestSuite struct {
 	chainC *ibctesting.TestChain
 }
 
-func (s *KeeperTestSuite) SetupTest() {
-	s.coordinator = ibctesting.NewCoordinator(s.T(), 3)
-	s.chainA = s.coordinator.GetChain(ibctesting.GetChainID(1))
-	s.chainB = s.coordinator.GetChain(ibctesting.GetChainID(2))
-	s.chainC = s.coordinator.GetChain(ibctesting.GetChainID(3))
+func (suite *KeeperTestSuite) SetupTest() {
+	suite.coordinator = ibctesting.NewCoordinator(suite.T(), 3)
+	suite.chainA = suite.coordinator.GetChain(ibctesting.GetChainID(1))
+	suite.chainB = suite.coordinator.GetChain(ibctesting.GetChainID(2))
+	suite.chainC = suite.coordinator.GetChain(ibctesting.GetChainID(3))
 
-	queryHelper := baseapp.NewQueryServerTestHelper(s.chainA.GetContext(), s.chainA.GetSimApp().InterfaceRegistry())
-	types.RegisterQueryServer(queryHelper, s.chainA.GetSimApp().TransferKeeper)
+	queryHelper := baseapp.NewQueryServerTestHelper(suite.chainA.GetContext(), suite.chainA.GetSimApp().InterfaceRegistry())
+	types.RegisterQueryServer(queryHelper, suite.chainA.GetSimApp().TransferKeeper)
 }
 
 func TestKeeperTestSuite(t *testing.T) {
 	testifysuite.Run(t, new(KeeperTestSuite))
 }
 
-func (s *KeeperTestSuite) TestNewKeeper() {
+func (suite *KeeperTestSuite) TestNewKeeper() {
 	testCases := []struct {
 		name          string
 		instantiateFn func()
-		panicMsg      string
+		expPass       bool
 	}{
 		{"success", func() {
 			keeper.NewKeeper(
-				s.chainA.GetSimApp().AppCodec(),
-				s.chainA.GetSimApp().AccountKeeper.AddressCodec(),
-				runtime.NewKVStoreService(s.chainA.GetSimApp().GetKey(types.StoreKey)),
-				s.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
-				s.chainA.GetSimApp().MsgServiceRouter(),
-				s.chainA.GetSimApp().AccountKeeper,
-				s.chainA.GetSimApp().BankKeeper,
-				s.chainA.GetSimApp().ICAControllerKeeper.GetAuthority(),
+				suite.chainA.GetSimApp().AppCodec(),
+				suite.chainA.GetSimApp().GetKey(types.StoreKey),
+				suite.chainA.GetSimApp().GetSubspace(types.ModuleName),
+				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
+				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
+				suite.chainA.GetSimApp().IBCKeeper.PortKeeper,
+				suite.chainA.GetSimApp().AccountKeeper,
+				suite.chainA.GetSimApp().BankKeeper,
+				suite.chainA.GetSimApp().ScopedTransferKeeper,
+				suite.chainA.GetSimApp().ICAControllerKeeper.GetAuthority(),
 			)
-		}, ""},
+		}, true},
 		{"failure: transfer module account does not exist", func() {
 			keeper.NewKeeper(
-				s.chainA.GetSimApp().AppCodec(),
-				s.chainA.GetSimApp().AccountKeeper.AddressCodec(),
-				runtime.NewKVStoreService(s.chainA.GetSimApp().GetKey(types.StoreKey)),
-				s.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
-				s.chainA.GetSimApp().MsgServiceRouter(),
+				suite.chainA.GetSimApp().AppCodec(),
+				suite.chainA.GetSimApp().GetKey(types.StoreKey),
+				suite.chainA.GetSimApp().GetSubspace(types.ModuleName),
+				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
+				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
+				suite.chainA.GetSimApp().IBCKeeper.PortKeeper,
 				authkeeper.AccountKeeper{}, // empty account keeper
-				s.chainA.GetSimApp().BankKeeper,
-				s.chainA.GetSimApp().ICAControllerKeeper.GetAuthority(),
+				suite.chainA.GetSimApp().BankKeeper,
+				suite.chainA.GetSimApp().ScopedTransferKeeper,
+				suite.chainA.GetSimApp().ICAControllerKeeper.GetAuthority(),
 			)
-		}, "the IBC transfer module account has not been set"},
+		}, false},
 		{"failure: empty authority", func() {
 			keeper.NewKeeper(
-				s.chainA.GetSimApp().AppCodec(),
-				s.chainA.GetSimApp().AccountKeeper.AddressCodec(),
-				runtime.NewKVStoreService(s.chainA.GetSimApp().GetKey(types.StoreKey)),
-				s.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
-				s.chainA.GetSimApp().MsgServiceRouter(),
-				s.chainA.GetSimApp().AccountKeeper,
-				s.chainA.GetSimApp().BankKeeper,
+				suite.chainA.GetSimApp().AppCodec(),
+				suite.chainA.GetSimApp().GetKey(types.StoreKey),
+				suite.chainA.GetSimApp().GetSubspace(types.ModuleName),
+				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
+				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
+				suite.chainA.GetSimApp().IBCKeeper.PortKeeper,
+				suite.chainA.GetSimApp().AccountKeeper,
+				suite.chainA.GetSimApp().BankKeeper,
+				suite.chainA.GetSimApp().ScopedTransferKeeper,
 				"", // authority
 			)
-		}, "authority must be non-empty"},
+		}, false},
 	}
 
 	for _, tc := range testCases {
-		s.SetupTest()
+		tc := tc
+		suite.SetupTest()
 
-		s.Run(tc.name, func() {
-			if tc.panicMsg == "" {
-				s.Require().NotPanics(
+		suite.Run(tc.name, func() {
+			if tc.expPass {
+				suite.Require().NotPanics(
 					tc.instantiateFn,
 				)
 			} else {
-				s.Require().PanicsWithError(
-					tc.panicMsg,
+				suite.Require().Panics(
 					tc.instantiateFn,
 				)
 			}
@@ -110,81 +113,78 @@ func (s *KeeperTestSuite) TestNewKeeper() {
 	}
 }
 
-func (s *KeeperTestSuite) TestSetGetTotalEscrowForDenom() {
+func (suite *KeeperTestSuite) TestSetGetTotalEscrowForDenom() {
 	const denom = "atom"
 	var expAmount sdkmath.Int
 
 	testCases := []struct {
 		name     string
 		malleate func()
-		expError error
+		expPass  bool
 	}{
 		{
 			"success: with non-zero escrow amount",
 			func() {},
-			nil,
+			true,
 		},
 		{
 			"success: with escrow amount > 2^63",
 			func() {
 				expAmount, _ = sdkmath.NewIntFromString("100000000000000000000")
 			},
-			nil,
+			true,
 		},
 		{
 			"success: escrow amount 0 is not stored",
 			func() {
 				expAmount = sdkmath.ZeroInt()
 			},
-			nil,
+			true,
 		},
 		{
 			"failure: setter panics with negative escrow amount",
 			func() {
 				expAmount = sdkmath.NewInt(-1)
 			},
-			errors.New("amount cannot be negative: -1"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 			expAmount = sdkmath.NewInt(100)
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
 			tc.malleate()
 
-			coin := sdk.Coin{
-				Denom:  denom,
-				Amount: expAmount,
-			}
+			if tc.expPass {
+				suite.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(ctx, sdk.NewCoin(denom, expAmount))
+				total := suite.chainA.GetSimApp().TransferKeeper.GetTotalEscrowForDenom(ctx, denom)
+				suite.Require().Equal(expAmount, total.Amount)
 
-			if tc.expError == nil {
-				s.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(ctx, coin)
-				total := s.chainA.GetSimApp().TransferKeeper.GetTotalEscrowForDenom(ctx, denom)
-				s.Require().Equal(expAmount, total.Amount)
-
-				storeKey := s.chainA.GetSimApp().GetKey(types.ModuleName)
+				storeKey := suite.chainA.GetSimApp().GetKey(types.ModuleName)
 				store := ctx.KVStore(storeKey)
 				key := types.TotalEscrowForDenomKey(denom)
 				if expAmount.IsZero() {
-					s.Require().False(store.Has(key))
+					suite.Require().False(store.Has(key))
 				} else {
-					s.Require().True(store.Has(key))
+					suite.Require().True(store.Has(key))
 				}
 			} else {
-				s.Require().PanicsWithError(tc.expError.Error(), func() {
-					s.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(ctx, coin)
+				suite.Require().PanicsWithError("negative coin amount: -1", func() {
+					suite.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(ctx, sdk.NewCoin(denom, expAmount))
 				})
-				total := s.chainA.GetSimApp().TransferKeeper.GetTotalEscrowForDenom(ctx, denom)
-				s.Require().Equal(sdkmath.ZeroInt(), total.Amount)
+				total := suite.chainA.GetSimApp().TransferKeeper.GetTotalEscrowForDenom(ctx, denom)
+				suite.Require().Equal(sdkmath.ZeroInt(), total.Amount)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestGetAllDenomEscrows() {
+func (suite *KeeperTestSuite) TestGetAllDenomEscrows() {
 	var (
 		store           storetypes.KVStore
 		cdc             codec.Codec
@@ -199,7 +199,7 @@ func (s *KeeperTestSuite) TestGetAllDenomEscrows() {
 		{
 			"success",
 			func() {
-				denom := "uatom" //nolint:goconst
+				denom := "uatom"
 				amount := sdkmath.NewInt(100)
 				expDenomEscrows = append(expDenomEscrows, sdk.NewCoin(denom, amount))
 
@@ -257,124 +257,97 @@ func (s *KeeperTestSuite) TestGetAllDenomEscrows() {
 				amount := sdkmath.ZeroInt()
 
 				bz := cdc.MustMarshal(&sdk.IntProto{Int: amount})
-				store.Set(fmt.Appendf(nil, "wrong-prefix/%s", denom), bz)
+				store.Set([]byte(fmt.Sprintf("wrong-prefix/%s", denom)), bz)
 			},
 			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
 			expDenomEscrows = sdk.Coins{}
-			ctx := s.chainA.GetContext()
+			ctx := suite.chainA.GetContext()
 
-			storeKey := s.chainA.GetSimApp().GetKey(types.ModuleName)
+			storeKey := suite.chainA.GetSimApp().GetKey(types.ModuleName)
 			store = ctx.KVStore(storeKey)
-			cdc = s.chainA.App.AppCodec()
+			cdc = suite.chainA.App.AppCodec()
 
 			tc.malleate()
 
-			denomEscrows := s.chainA.GetSimApp().TransferKeeper.GetAllTotalEscrowed(ctx)
+			denomEscrows := suite.chainA.GetSimApp().TransferKeeper.GetAllTotalEscrowed(ctx)
 
 			if tc.expPass {
-				s.Require().Len(expDenomEscrows, len(denomEscrows))
-				s.Require().ElementsMatch(expDenomEscrows, denomEscrows)
+				suite.Require().Len(expDenomEscrows, len(denomEscrows))
+				suite.Require().ElementsMatch(expDenomEscrows, denomEscrows)
 			} else {
-				s.Require().Empty(denomEscrows)
+				suite.Require().Empty(denomEscrows)
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestParams() {
+func (suite *KeeperTestSuite) TestParams() {
 	testCases := []struct {
-		name     string
-		input    types.Params
-		panicMsg string
+		name    string
+		input   types.Params
+		expPass bool
 	}{
 		// it is not possible to set invalid booleans
-		{"success: set params false-false", types.NewParams(false, false), ""},
-		{"success: set params false-true", types.NewParams(false, true), ""},
-		{"success: set params true-false", types.NewParams(true, false), ""},
-		{"success: set params true-true", types.NewParams(true, true), ""},
+		{"success: set params false-false", types.NewParams(false, false), true},
+		{"success: set params false-true", types.NewParams(false, true), true},
+		{"success: set params true-false", types.NewParams(true, false), true},
+		{"success: set params true-true", types.NewParams(true, true), true},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
-			ctx := s.chainA.GetContext()
-			if tc.panicMsg == "" {
-				s.chainA.GetSimApp().TransferKeeper.SetParams(ctx, tc.input)
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
+			ctx := suite.chainA.GetContext()
+			if tc.expPass {
+				suite.chainA.GetSimApp().TransferKeeper.SetParams(ctx, tc.input)
 				expected := tc.input
-				p := s.chainA.GetSimApp().TransferKeeper.GetParams(ctx)
-				s.Require().Equal(expected, p)
+				p := suite.chainA.GetSimApp().TransferKeeper.GetParams(ctx)
+				suite.Require().Equal(expected, p)
 			} else {
-				s.Require().PanicsWithError(tc.panicMsg, func() {
-					s.chainA.GetSimApp().TransferKeeper.SetParams(ctx, tc.input)
+				suite.Require().Panics(func() {
+					suite.chainA.GetSimApp().TransferKeeper.SetParams(ctx, tc.input)
 				})
 			}
 		})
 	}
 }
 
-func (s *KeeperTestSuite) TestUnsetParams() {
-	s.SetupTest()
+func (suite *KeeperTestSuite) TestUnsetParams() {
+	suite.SetupTest()
 
-	ctx := s.chainA.GetContext()
-	store := s.chainA.GetContext().KVStore(s.chainA.GetSimApp().GetKey(types.ModuleName))
+	ctx := suite.chainA.GetContext()
+	store := suite.chainA.GetContext().KVStore(suite.chainA.GetSimApp().GetKey(types.ModuleName))
 	store.Delete([]byte(types.ParamsKey))
 
-	s.Require().Panics(func() {
-		s.chainA.GetSimApp().TransferKeeper.GetParams(ctx)
+	suite.Require().Panics(func() {
+		suite.chainA.GetSimApp().TransferKeeper.GetParams(ctx)
 	})
 }
 
-func (s *KeeperTestSuite) TestWithICS4Wrapper() {
-	s.SetupTest()
+func (suite *KeeperTestSuite) TestWithICS4Wrapper() {
+	suite.SetupTest()
 
-	// test if the ics4 wrapper is the pfm keeper initially
-	ics4Wrapper := s.chainA.GetSimApp().TransferKeeper.GetICS4Wrapper()
+	// test if the ics4 wrapper is the channel keeper initially
+	ics4Wrapper := suite.chainA.GetSimApp().TransferKeeper.GetICS4Wrapper()
 
-	_, isPFMKeeper := ics4Wrapper.(*packetforward.IBCMiddleware)
-	s.Require().True(isPFMKeeper)
-	s.Require().IsType((*packetforward.IBCMiddleware)(nil), ics4Wrapper)
+	_, isChannelKeeper := ics4Wrapper.(channelkeeper.Keeper)
+	suite.Require().False(isChannelKeeper)
 
 	// set the ics4 wrapper to the channel keeper
-	s.chainA.GetSimApp().TransferKeeper.WithICS4Wrapper(nil)
-	ics4Wrapper = s.chainA.GetSimApp().TransferKeeper.GetICS4Wrapper()
-	s.Require().Nil(ics4Wrapper)
-}
+	suite.chainA.GetSimApp().TransferKeeper.WithICS4Wrapper(suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper)
+	ics4Wrapper = suite.chainA.GetSimApp().TransferKeeper.GetICS4Wrapper()
 
-func (s *KeeperTestSuite) TestIsBlockedAddr() {
-	s.SetupTest()
-
-	testCases := []struct {
-		name     string
-		addr     sdk.AccAddress
-		expBlock bool
-	}{
-		{
-			"transfer module account address",
-			s.chainA.GetSimApp().AccountKeeper.GetModuleAddress(types.ModuleName),
-			false,
-		},
-		{
-			"regular address",
-			s.chainA.SenderAccount.GetAddress(),
-			false,
-		},
-		{
-			"blocked address",
-			s.chainA.GetSimApp().AccountKeeper.GetModuleAddress(minttypes.ModuleName),
-			true,
-		},
-	}
-
-	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.Require().Equal(tc.expBlock, s.chainA.GetSimApp().TransferKeeper.IsBlockedAddr(tc.addr))
-		})
-	}
+	_, isChannelKeeper = ics4Wrapper.(channelkeeper.Keeper)
+	suite.Require().True(isChannelKeeper)
 }

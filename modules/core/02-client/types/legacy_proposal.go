@@ -2,14 +2,15 @@ package types
 
 import (
 	"fmt"
+	"reflect"
 
 	errorsmod "cosmossdk.io/errors"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
-	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 const (
@@ -25,10 +26,10 @@ var (
 	_ codectypes.UnpackInterfacesMessage = &UpgradeProposal{}
 )
 
-// func init() {
-// 	govtypes.RegisterProposalType(ProposalTypeClientUpdate)
-// 	govtypes.RegisterProposalType(ProposalTypeUpgrade)
-// }
+func init() {
+	govtypes.RegisterProposalType(ProposalTypeClientUpdate)
+	govtypes.RegisterProposalType(ProposalTypeUpgrade)
+}
 
 // NewClientUpdateProposal creates a new client update proposal.
 //
@@ -119,9 +120,13 @@ func (up *UpgradeProposal) ValidateBasic() error {
 		return errorsmod.Wrap(ErrInvalidUpgradeProposal, "upgraded client state cannot be nil")
 	}
 
-	_, err := UnpackClientState(up.UpgradedClientState)
+	clientState, err := UnpackClientState(up.UpgradedClientState)
 	if err != nil {
 		return errorsmod.Wrap(err, "failed to unpack upgraded client state")
+	}
+
+	if !reflect.DeepEqual(clientState, clientState.ZeroCustomFields()) {
+		return errorsmod.Wrap(ErrInvalidUpgradeProposal, "upgraded client state is not zeroed out")
 	}
 
 	return nil

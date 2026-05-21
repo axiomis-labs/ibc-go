@@ -5,36 +5,35 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
-	"github.com/cosmos/cosmos-sdk/runtime"
 
-	ibcclient "github.com/cosmos/ibc-go/v11/modules/core/02-client"
-	"github.com/cosmos/ibc-go/v11/modules/core/02-client/migrations/v7"
-	"github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	ibcclient "github.com/cosmos/ibc-go/v8/modules/core/02-client"
+	v7 "github.com/cosmos/ibc-go/v8/modules/core/02-client/migrations/v7"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-func (s *MigrationsV7TestSuite) TestMigrateGenesisSolomachine() {
+func (suite *MigrationsV7TestSuite) TestMigrateGenesisSolomachine() {
 	// create tendermint clients
-	for range 3 {
-		path := ibctesting.NewPath(s.chainA, s.chainB)
+	for i := 0; i < 3; i++ {
+		path := ibctesting.NewPath(suite.chainA, suite.chainB)
 
-		path.SetupClients()
+		suite.coordinator.SetupClients(path)
 
 		err := path.EndpointA.UpdateClient()
-		s.Require().NoError(err)
+		suite.Require().NoError(err)
 
 		// update a second time to add more state
 		err = path.EndpointA.UpdateClient()
-		s.Require().NoError(err)
+		suite.Require().NoError(err)
 	}
 
 	// create multiple legacy solo machine clients
-	solomachine := ibctesting.NewSolomachine(s.T(), s.chainA.Codec, ibctesting.DefaultSolomachineClientID, "testing", 1)
-	solomachineMulti := ibctesting.NewSolomachine(s.T(), s.chainA.Codec, "06-solomachine-1", "testing", 4)
+	solomachine := ibctesting.NewSolomachine(suite.T(), suite.chainA.Codec, ibctesting.DefaultSolomachineClientID, "testing", 1)
+	solomachineMulti := ibctesting.NewSolomachine(suite.T(), suite.chainA.Codec, "06-solomachine-1", "testing", 4)
 
-	clientGenState := ibcclient.ExportGenesis(s.chainA.GetContext(), s.chainA.App.GetIBCKeeper().ClientKeeper)
+	clientGenState := ibcclient.ExportGenesis(suite.chainA.GetContext(), suite.chainA.App.GetIBCKeeper().ClientKeeper)
 
 	// manually generate old proto buf definitions and set in genesis
 	// NOTE: we cannot use 'ExportGenesis' for the solo machines since we are
@@ -57,8 +56,8 @@ func (s *MigrationsV7TestSuite) TestMigrateGenesisSolomachine() {
 
 		// set client state
 		protoAny, err := codectypes.NewAnyWithValue(legacyClientState)
-		s.Require().NoError(err)
-		s.Require().NotNil(protoAny)
+		suite.Require().NoError(err)
+		suite.Require().NotNil(protoAny)
 
 		clients = append(clients, types.IdentifiedClientState{
 			ClientId:    sm.ClientID,
@@ -66,29 +65,28 @@ func (s *MigrationsV7TestSuite) TestMigrateGenesisSolomachine() {
 		})
 
 		// set in store for ease of determining expected genesis
-		clientStore := s.chainA.App.GetIBCKeeper().ClientKeeper.ClientStore(s.chainA.GetContext(), sm.ClientID)
+		clientStore := suite.chainA.App.GetIBCKeeper().ClientKeeper.ClientStore(suite.chainA.GetContext(), sm.ClientID)
 
-		cdc, ok := s.chainA.App.AppCodec().(*codec.ProtoCodec)
-		s.Require().True(ok)
+		cdc := suite.chainA.App.AppCodec().(*codec.ProtoCodec)
 		v7.RegisterInterfaces(cdc.InterfaceRegistry())
 
 		bz, err := cdc.MarshalInterface(legacyClientState)
-		s.Require().NoError(err)
+		suite.Require().NoError(err)
 		clientStore.Set(host.ClientStateKey(), bz)
 
 		protoAny, err = codectypes.NewAnyWithValue(legacyClientState.ConsensusState)
-		s.Require().NoError(err)
-		s.Require().NotNil(protoAny)
+		suite.Require().NoError(err)
+		suite.Require().NotNil(protoAny)
 
 		// obtain marshalled bytes to set in client store
 		bz, err = cdc.MarshalInterface(legacyClientState.ConsensusState)
-		s.Require().NoError(err)
+		suite.Require().NoError(err)
 
 		var consensusStates []types.ConsensusStateWithHeight
 
 		// set consensus states in store and genesis
-		for i := range numCreations {
-			height := types.NewHeight(1, uint64(i))
+		for i := uint64(0); i < numCreations; i++ {
+			height := types.NewHeight(1, i)
 			clientStore.Set(host.ConsensusStateKey(height), bz)
 			consensusStates = append(consensusStates, types.ConsensusStateWithHeight{
 				Height:         height,
@@ -108,34 +106,34 @@ func (s *MigrationsV7TestSuite) TestMigrateGenesisSolomachine() {
 	// migrate store get expected genesis
 	// store migration and genesis migration should produce identical results
 	// NOTE: tendermint clients are not pruned in genesis so the test should not have expired tendermint clients
-	err := v7.MigrateStore(s.chainA.GetContext(), runtime.NewKVStoreService(s.chainA.GetSimApp().GetKey(ibcexported.StoreKey)), s.chainA.App.AppCodec(), s.chainA.GetSimApp().IBCKeeper.ClientKeeper)
-	s.Require().NoError(err)
-	expectedClientGenState := ibcclient.ExportGenesis(s.chainA.GetContext(), s.chainA.App.GetIBCKeeper().ClientKeeper)
+	err := v7.MigrateStore(suite.chainA.GetContext(), suite.chainA.GetSimApp().GetKey(ibcexported.StoreKey), suite.chainA.App.AppCodec(), suite.chainA.GetSimApp().IBCKeeper.ClientKeeper)
+	suite.Require().NoError(err)
+	expectedClientGenState := ibcclient.ExportGenesis(suite.chainA.GetContext(), suite.chainA.App.GetIBCKeeper().ClientKeeper)
 
-	cdc, ok := s.chainA.App.AppCodec().(codec.ProtoCodecMarshaler)
-	s.Require().True(ok)
+	cdc, ok := suite.chainA.App.AppCodec().(codec.ProtoCodecMarshaler)
+	suite.Require().True(ok)
 
 	migrated, err := v7.MigrateGenesis(&clientGenState, cdc)
-	s.Require().NoError(err)
+	suite.Require().NoError(err)
 
 	bz, err := cdc.MarshalJSON(&expectedClientGenState)
-	s.Require().NoError(err)
+	suite.Require().NoError(err)
 
 	// Indent the JSON bz correctly.
-	var jsonObj map[string]any
+	var jsonObj map[string]interface{}
 	err = json.Unmarshal(bz, &jsonObj)
-	s.Require().NoError(err)
+	suite.Require().NoError(err)
 	expectedIndentedBz, err := json.MarshalIndent(jsonObj, "", "\t")
-	s.Require().NoError(err)
+	suite.Require().NoError(err)
 
 	bz, err = cdc.MarshalJSON(migrated)
-	s.Require().NoError(err)
+	suite.Require().NoError(err)
 
 	// Indent the JSON bz correctly.
 	err = json.Unmarshal(bz, &jsonObj)
-	s.Require().NoError(err)
+	suite.Require().NoError(err)
 	indentedBz, err := json.MarshalIndent(jsonObj, "", "\t")
-	s.Require().NoError(err)
+	suite.Require().NoError(err)
 
-	s.Require().Equal(string(expectedIndentedBz), string(indentedBz))
+	suite.Require().Equal(string(expectedIndentedBz), string(indentedBz))
 }

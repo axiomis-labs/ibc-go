@@ -1,26 +1,18 @@
 package types
 
 import (
-	"github.com/cosmos/gogoproto/proto"
+	proto "github.com/cosmos/gogoproto/proto"
 
 	errorsmod "cosmossdk.io/errors"
 
-	"github.com/cosmos/cosmos-sdk/codec"
-	"github.com/cosmos/cosmos-sdk/codec/legacy"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/msgservice"
 	govtypesv1beta1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
 
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
-
-// RegisterLegacyAminoCodec registers the necessary interfaces and concrete types
-// on the provided LegacyAmino codec. These types are used for Amino JSON serialization.
-func RegisterLegacyAminoCodec(cdc *codec.LegacyAmino) {
-	legacy.RegisterAminoMsg(cdc, &MsgRecoverClient{}, "cosmos-sdk/MsgRecoverClient")
-}
 
 // RegisterInterfaces registers the client interfaces to protobuf Any.
 func RegisterInterfaces(registry codectypes.InterfaceRegistry) {
@@ -50,6 +42,7 @@ func RegisterInterfaces(registry codectypes.InterfaceRegistry) {
 		&MsgCreateClient{},
 		&MsgUpdateClient{},
 		&MsgUpgradeClient{},
+		&MsgSubmitMisbehaviour{},
 		&MsgRecoverClient{},
 		&MsgIBCSoftwareUpgrade{},
 		&MsgUpdateParams{},
@@ -65,7 +58,7 @@ func RegisterInterfaces(registry codectypes.InterfaceRegistry) {
 
 // PackClientState constructs a new Any packed with the given client state value. It returns
 // an error if the client state can't be casted to a protobuf message or if the concrete
-// implementation is not registered to the protobuf codec.
+// implemention is not registered to the protobuf codec.
 func PackClientState(clientState exported.ClientState) (*codectypes.Any, error) {
 	msg, ok := clientState.(proto.Message)
 	if !ok {
@@ -82,14 +75,14 @@ func PackClientState(clientState exported.ClientState) (*codectypes.Any, error) 
 
 // UnpackClientState unpacks an Any into a ClientState. It returns an error if the
 // client state can't be unpacked into a ClientState.
-func UnpackClientState(protoAny *codectypes.Any) (exported.ClientState, error) {
-	if protoAny == nil {
+func UnpackClientState(any *codectypes.Any) (exported.ClientState, error) {
+	if any == nil {
 		return nil, errorsmod.Wrap(ibcerrors.ErrUnpackAny, "protobuf Any message cannot be nil")
 	}
 
-	clientState, ok := protoAny.GetCachedValue().(exported.ClientState)
+	clientState, ok := any.GetCachedValue().(exported.ClientState)
 	if !ok {
-		return nil, errorsmod.Wrapf(ibcerrors.ErrUnpackAny, "cannot unpack Any into ClientState %T", protoAny)
+		return nil, errorsmod.Wrapf(ibcerrors.ErrUnpackAny, "cannot unpack Any into ClientState %T", any)
 	}
 
 	return clientState, nil
@@ -97,7 +90,7 @@ func UnpackClientState(protoAny *codectypes.Any) (exported.ClientState, error) {
 
 // PackConsensusState constructs a new Any packed with the given consensus state value. It returns
 // an error if the consensus state can't be casted to a protobuf message or if the concrete
-// implementation is not registered to the protobuf codec.
+// implemention is not registered to the protobuf codec.
 func PackConsensusState(consensusState exported.ConsensusState) (*codectypes.Any, error) {
 	msg, ok := consensusState.(proto.Message)
 	if !ok {
@@ -124,14 +117,14 @@ func MustPackConsensusState(consensusState exported.ConsensusState) *codectypes.
 
 // UnpackConsensusState unpacks an Any into a ConsensusState. It returns an error if the
 // consensus state can't be unpacked into a ConsensusState.
-func UnpackConsensusState(protoAny *codectypes.Any) (exported.ConsensusState, error) {
-	if protoAny == nil {
+func UnpackConsensusState(any *codectypes.Any) (exported.ConsensusState, error) {
+	if any == nil {
 		return nil, errorsmod.Wrap(ibcerrors.ErrUnpackAny, "protobuf Any message cannot be nil")
 	}
 
-	consensusState, ok := protoAny.GetCachedValue().(exported.ConsensusState)
+	consensusState, ok := any.GetCachedValue().(exported.ConsensusState)
 	if !ok {
-		return nil, errorsmod.Wrapf(ibcerrors.ErrUnpackAny, "cannot unpack Any into ConsensusState %T", protoAny)
+		return nil, errorsmod.Wrapf(ibcerrors.ErrUnpackAny, "cannot unpack Any into ConsensusState %T", any)
 	}
 
 	return consensusState, nil
@@ -139,7 +132,7 @@ func UnpackConsensusState(protoAny *codectypes.Any) (exported.ConsensusState, er
 
 // PackClientMessage constructs a new Any packed with the given value. It returns
 // an error if the value can't be casted to a protobuf message or if the concrete
-// implementation is not registered to the protobuf codec.
+// implemention is not registered to the protobuf codec.
 func PackClientMessage(clientMessage exported.ClientMessage) (*codectypes.Any, error) {
 	msg, ok := clientMessage.(proto.Message)
 	if !ok {
@@ -156,14 +149,14 @@ func PackClientMessage(clientMessage exported.ClientMessage) (*codectypes.Any, e
 
 // UnpackClientMessage unpacks an Any into a ClientMessage. It returns an error if the
 // consensus state can't be unpacked into a ClientMessage.
-func UnpackClientMessage(protoAny *codectypes.Any) (exported.ClientMessage, error) {
-	if protoAny == nil {
+func UnpackClientMessage(any *codectypes.Any) (exported.ClientMessage, error) {
+	if any == nil {
 		return nil, errorsmod.Wrap(ibcerrors.ErrUnpackAny, "protobuf Any message cannot be nil")
 	}
 
-	clientMessage, ok := protoAny.GetCachedValue().(exported.ClientMessage)
+	clientMessage, ok := any.GetCachedValue().(exported.ClientMessage)
 	if !ok {
-		return nil, errorsmod.Wrapf(ibcerrors.ErrUnpackAny, "cannot unpack Any into Header %T", protoAny)
+		return nil, errorsmod.Wrapf(ibcerrors.ErrUnpackAny, "cannot unpack Any into Header %T", any)
 	}
 
 	return clientMessage, nil

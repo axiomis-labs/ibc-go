@@ -1,17 +1,17 @@
 package types_test
 
 import (
-	"errors"
+	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
 
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 
 	abcitypes "github.com/cometbft/cometbft/abci/types"
-	cmtstate "github.com/cometbft/cometbft/state"
+	tmstate "github.com/cometbft/cometbft/state"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
 )
 
 const (
@@ -20,7 +20,7 @@ const (
 )
 
 // tests acknowledgement.ValidateBasic and acknowledgement.Acknowledgement
-func (s *TypesTestSuite) TestAcknowledgement() { //nolint:govet // this is a test, we are okay with copying locks
+func (suite TypesTestSuite) TestAcknowledgement() { //nolint:govet // this is a test, we are okay with copying locks
 	testCases := []struct {
 		name         string
 		ack          types.Acknowledgement
@@ -37,7 +37,7 @@ func (s *TypesTestSuite) TestAcknowledgement() { //nolint:govet // this is a tes
 		},
 		{
 			"valid failed ack",
-			types.NewErrorAcknowledgement(errors.New("error")),
+			types.NewErrorAcknowledgement(fmt.Errorf("error")),
 			true,
 			[]byte(`{"error":"ABCI code: 1: error handling packet: see events for details"}`),
 			false,
@@ -51,7 +51,7 @@ func (s *TypesTestSuite) TestAcknowledgement() { //nolint:govet // this is a tes
 		},
 		{
 			"empty failed ack",
-			types.NewErrorAcknowledgement(errors.New("  ")),
+			types.NewErrorAcknowledgement(fmt.Errorf("  ")),
 			true,
 			[]byte(`{"error":"ABCI code: 1: error handling packet: see events for details"}`),
 			false,
@@ -68,36 +68,38 @@ func (s *TypesTestSuite) TestAcknowledgement() { //nolint:govet // this is a tes
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest()
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
 
 			err := tc.ack.ValidateBasic()
 
 			if tc.expValidates {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
 				// expect all valid acks to be able to be marshaled
-				s.Require().NotPanics(func() {
+				suite.NotPanics(func() {
 					bz := tc.ack.Acknowledgement()
-					s.Require().NotNil(bz)
-					s.Require().Equal(tc.expBytes, bz)
+					suite.Require().NotNil(bz)
+					suite.Require().Equal(tc.expBytes, bz)
 				})
 			} else {
-				s.Require().Error(err)
+				suite.Require().Error(err)
 			}
 
-			s.Require().Equal(tc.expSuccess, tc.ack.Success())
+			suite.Require().Equal(tc.expSuccess, tc.ack.Success())
 		})
 	}
 }
 
 // The safety of including ABCI error codes in the acknowledgement rests
-// on the inclusion of these ABCI error codes in the abcitypes.ResponseDeliverTx
+// on the inclusion of these ABCI error codes in the abcitypes.ResposneDeliverTx
 // hash. If the ABCI codes get removed from consensus they must no longer be used
 // in the packet acknowledgement.
 //
 // This test acts as an indicator that the ABCI error codes may no longer be deterministic.
-func (s *TypesTestSuite) TestABCICodeDeterminism() {
+func (suite *TypesTestSuite) TestABCICodeDeterminism() {
 	// same ABCI error code used
 	err := errorsmod.Wrap(ibcerrors.ErrOutOfGas, "error string 1")
 	errSameABCICode := errorsmod.Wrap(ibcerrors.ErrOutOfGas, "error string 2")
@@ -114,17 +116,17 @@ func (s *TypesTestSuite) TestABCICodeDeterminism() {
 	deliverTxDifferentABCICode := sdkerrors.ResponseExecTxResultWithEvents(errDifferentABCICode, gasUsed, gasWanted, []abcitypes.Event{}, false)
 	resultsDifferentABCICode := []*abcitypes.ExecTxResult{deliverTxDifferentABCICode}
 
-	hash := cmtstate.TxResultsHash(execTxResults)
-	hashSameABCICode := cmtstate.TxResultsHash(resultsSameABCICode)
-	hashDifferentABCICode := cmtstate.TxResultsHash(resultsDifferentABCICode)
+	hash := tmstate.TxResultsHash(execTxResults)
+	hashSameABCICode := tmstate.TxResultsHash(resultsSameABCICode)
+	hashDifferentABCICode := tmstate.TxResultsHash(resultsDifferentABCICode)
 
-	s.Require().Equal(hash, hashSameABCICode)
-	s.Require().NotEqual(hash, hashDifferentABCICode)
+	suite.Require().Equal(hash, hashSameABCICode)
+	suite.Require().NotEqual(hash, hashDifferentABCICode)
 }
 
 // TestAcknowledgementError will verify that only a constant string and
 // ABCI error code are used in constructing the acknowledgement error string
-func (s *TypesTestSuite) TestAcknowledgementError() {
+func (suite *TypesTestSuite) TestAcknowledgementError() {
 	// same ABCI error code used
 	err := errorsmod.Wrap(ibcerrors.ErrOutOfGas, "error string 1")
 	errSameABCICode := errorsmod.Wrap(ibcerrors.ErrOutOfGas, "error string 2")
@@ -136,11 +138,11 @@ func (s *TypesTestSuite) TestAcknowledgementError() {
 	ackSameABCICode := types.NewErrorAcknowledgement(errSameABCICode)
 	ackDifferentABCICode := types.NewErrorAcknowledgement(errDifferentABCICode)
 
-	s.Require().Equal(ack, ackSameABCICode)
-	s.Require().NotEqual(ack, ackDifferentABCICode)
+	suite.Require().Equal(ack, ackSameABCICode)
+	suite.Require().NotEqual(ack, ackDifferentABCICode)
 }
 
-func (s *TypesTestSuite) TestAcknowledgementWithCodespace() { //nolint:govet // this is a test, we are okay with copying locks
+func (suite TypesTestSuite) TestAcknowledgementWithCodespace() { //nolint:govet // this is a test, we are okay with copying locks
 	testCases := []struct {
 		name     string
 		ack      types.Acknowledgement
@@ -153,7 +155,7 @@ func (s *TypesTestSuite) TestAcknowledgementWithCodespace() { //nolint:govet // 
 		},
 		{
 			"unknown error",
-			types.NewErrorAcknowledgementWithCodespace(errors.New("unknown error")),
+			types.NewErrorAcknowledgementWithCodespace(fmt.Errorf("unknown error")),
 			[]byte(`{"error":"ABCI error: undefined/1: error handling packet: see events for details"}`),
 		},
 		{
@@ -164,8 +166,10 @@ func (s *TypesTestSuite) TestAcknowledgementWithCodespace() { //nolint:govet // 
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.Require().Equal(tc.expBytes, tc.ack.Acknowledgement())
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.Require().Equal(tc.expBytes, tc.ack.Acknowledgement())
 		})
 	}
 }

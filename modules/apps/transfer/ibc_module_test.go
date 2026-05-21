@@ -9,87 +9,81 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer"
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
+	connectiontypes "github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
-func (s *TransferTestSuite) TestSetICS4Wrapper() {
-	transferModule := transfer.NewIBCModule(s.chainA.GetSimApp().TransferKeeper)
-
-	s.Require().Panics(func() {
-		transferModule.SetICS4Wrapper(nil)
-	}, "ICS4Wrapper cannot be nil")
-
-	s.Require().NotPanics(func() {
-		transferModule.SetICS4Wrapper(s.chainA.App.GetIBCKeeper().ChannelKeeper)
-	}, "ICS4Wrapper can be set to a non-nil value")
-}
-
-func (s *TransferTestSuite) TestOnChanOpenInit() {
+func (suite *TransferTestSuite) TestOnChanOpenInit() {
 	var (
 		channel      *channeltypes.Channel
 		path         *ibctesting.Path
+		chanCap      *capabilitytypes.Capability
 		counterparty channeltypes.Counterparty
 	)
 
 	testCases := []struct {
-		name       string
-		malleate   func()
-		expError   error
-		expVersion string
+		name     string
+		malleate func()
+		expPass  bool
 	}{
 		{
-			"success", func() {}, nil, types.V1,
+			"success", func() {}, true,
 		},
 		{
 			// connection hops is not used in the transfer application callback,
+			// it is already validated in the core OnChanUpgradeInit.
 			"success: invalid connection hops", func() {
-				path.EndpointA.ConnectionID = ibctesting.InvalidID
-			}, nil, types.V1,
+				path.EndpointA.ConnectionID = "invalid-connection-id"
+			}, true,
 		},
 		{
-			"success: empty version string", func() {
+			"empty version string", func() {
 				channel.Version = ""
-			}, nil, types.V1,
-		},
-		{
-			"success: ics20-1", func() {
-				channel.Version = types.V1
-			}, nil, types.V1,
+			}, true,
 		},
 		{
 			"max channels reached", func() {
 				path.EndpointA.ChannelID = channeltypes.FormatChannelIdentifier(math.MaxUint32 + 1)
-			}, types.ErrMaxTransferChannels, "",
+			}, false,
 		},
 		{
 			"invalid order - ORDERED", func() {
 				channel.Ordering = channeltypes.ORDERED
-			}, channeltypes.ErrInvalidChannelOrdering, "",
+			}, false,
 		},
 		{
 			"invalid port ID", func() {
 				path.EndpointA.ChannelConfig.PortID = ibctesting.MockPort
-			}, porttypes.ErrInvalidPort, "",
+			}, false,
 		},
 		{
 			"invalid version", func() {
 				channel.Version = "version" //nolint:goconst
-			}, types.ErrInvalidVersion, "",
+			}, false,
+		},
+		{
+			"capability already claimed", func() {
+				err := suite.chainA.GetSimApp().ScopedTransferKeeper.ClaimCapability(suite.chainA.GetContext(), chanCap, host.ChannelCapabilityPath(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID))
+				suite.Require().NoError(err)
+			}, false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
-			path = ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.SetupConnections()
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
+			path = ibctesting.NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 			path.EndpointA.ChannelID = ibctesting.FirstChannelID
 
 			counterparty = channeltypes.NewCounterparty(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID)
@@ -98,78 +92,85 @@ func (s *TransferTestSuite) TestOnChanOpenInit() {
 				Ordering:       channeltypes.UNORDERED,
 				Counterparty:   counterparty,
 				ConnectionHops: []string{path.EndpointA.ConnectionID},
-				Version:        types.V1,
+				Version:        types.Version,
 			}
+
+			var err error
+			chanCap, err = suite.chainA.App.GetScopedIBCKeeper().NewCapability(suite.chainA.GetContext(), host.ChannelCapabilityPath(ibctesting.TransferPort, path.EndpointA.ChannelID))
+			suite.Require().NoError(err)
 
 			tc.malleate() // explicitly change fields in channel and testChannel
 
-			transferModule := transfer.NewIBCModule(s.chainA.GetSimApp().TransferKeeper)
-			version, err := transferModule.OnChanOpenInit(s.chainA.GetContext(), channel.Ordering, channel.ConnectionHops,
-				path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, counterparty, channel.Version,
+			transferModule := transfer.NewIBCModule(suite.chainA.GetSimApp().TransferKeeper)
+			version, err := transferModule.OnChanOpenInit(suite.chainA.GetContext(), channel.Ordering, channel.GetConnectionHops(),
+				path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, chanCap, counterparty, channel.GetVersion(),
 			)
 
-			if tc.expError == nil {
-				s.Require().NoError(err)
-				s.Require().Equal(tc.expVersion, version)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().Equal(types.Version, version)
 			} else {
-				s.Require().Error(err)
-				s.Require().Contains(err.Error(), tc.expError.Error())
+				suite.Require().Error(err)
+				suite.Require().Equal(version, "")
 			}
 		})
 	}
 }
 
-func (s *TransferTestSuite) TestOnChanOpenTry() {
+func (suite *TransferTestSuite) TestOnChanOpenTry() {
 	var (
 		channel             *channeltypes.Channel
+		chanCap             *capabilitytypes.Capability
 		path                *ibctesting.Path
 		counterparty        channeltypes.Counterparty
 		counterpartyVersion string
 	)
 
 	testCases := []struct {
-		name       string
-		malleate   func()
-		expError   error
-		expVersion string
+		name     string
+		malleate func()
+		expPass  bool
 	}{
 		{
-			"success", func() {}, nil, types.V1,
+			"success", func() {}, true,
 		},
 		{
-			"success: counterparty version is ics20-1", func() {
-				counterpartyVersion = types.V1
-			}, nil, types.V1,
-		},
-		{
-			"success: invalid counterparty version, we propose new version", func() {
+			"success: invalid counterparty version proposes new version", func() {
 				// transfer module will propose the default version
 				counterpartyVersion = "version"
-			}, nil, types.V1,
+			}, true,
 		},
 		{
 			"failure: max channels reached", func() {
 				path.EndpointA.ChannelID = channeltypes.FormatChannelIdentifier(math.MaxUint32 + 1)
-			}, types.ErrMaxTransferChannels, "",
+			}, false,
+		},
+		{
+			"failure: capability already claimed", func() {
+				err := suite.chainA.GetSimApp().ScopedTransferKeeper.ClaimCapability(suite.chainA.GetContext(), chanCap, host.ChannelCapabilityPath(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID))
+				suite.Require().NoError(err)
+			}, false,
 		},
 		{
 			"failure: invalid order - ORDERED", func() {
 				channel.Ordering = channeltypes.ORDERED
-			}, channeltypes.ErrInvalidChannelOrdering, "",
+			}, false,
 		},
 		{
 			"failure: invalid port ID", func() {
 				path.EndpointA.ChannelConfig.PortID = ibctesting.MockPort
-			}, porttypes.ErrInvalidPort, "",
+			}, false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
 
-			path = ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.SetupConnections()
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
+
+			path = ibctesting.NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 			path.EndpointA.ChannelID = ibctesting.FirstChannelID
 
 			counterparty = channeltypes.NewCounterparty(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID)
@@ -178,76 +179,85 @@ func (s *TransferTestSuite) TestOnChanOpenTry() {
 				Ordering:       channeltypes.UNORDERED,
 				Counterparty:   counterparty,
 				ConnectionHops: []string{path.EndpointA.ConnectionID},
-				Version:        types.V1,
+				Version:        types.Version,
 			}
-			counterpartyVersion = types.V1
+			counterpartyVersion = types.Version
 
-			cbs, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(ibctesting.TransferPort)
-			s.Require().True(ok)
+			module, _, err := suite.chainA.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainA.GetContext(), ibctesting.TransferPort)
+			suite.Require().NoError(err)
+
+			chanCap, err = suite.chainA.App.GetScopedIBCKeeper().NewCapability(suite.chainA.GetContext(), host.ChannelCapabilityPath(ibctesting.TransferPort, path.EndpointA.ChannelID))
+			suite.Require().NoError(err)
+
+			cbs, ok := suite.chainA.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
 
 			tc.malleate() // explicitly change fields in channel and testChannel
 
-			version, err := cbs.OnChanOpenTry(s.chainA.GetContext(), channel.Ordering, channel.ConnectionHops,
-				path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, channel.Counterparty, counterpartyVersion,
+			version, err := cbs.OnChanOpenTry(suite.chainA.GetContext(), channel.Ordering, channel.GetConnectionHops(),
+				path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, chanCap, channel.Counterparty, counterpartyVersion,
 			)
-			if tc.expError == nil {
-				s.Require().NoError(err)
-				s.Require().Equal(tc.expVersion, version)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().Equal(types.Version, version)
 			} else {
-				s.Require().Error(err)
-				s.Require().Contains(err.Error(), tc.expError.Error())
+				suite.Require().Error(err)
+				suite.Require().Equal("", version)
 			}
 		})
 	}
 }
 
-func (s *TransferTestSuite) TestOnChanOpenAck() {
+func (suite *TransferTestSuite) TestOnChanOpenAck() {
 	var counterpartyVersion string
 
 	testCases := []struct {
 		name     string
 		malleate func()
-		expError error
+		expPass  bool
 	}{
 		{
-			"success", func() {}, nil,
+			"success", func() {}, true,
 		},
 		{
-			"invalid counterparty version",
-			func() {
+			"invalid counterparty version", func() {
 				counterpartyVersion = "version"
-			},
-			types.ErrInvalidVersion,
+			}, false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
 
-			path := ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.SetupConnections()
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
+
+			path := ibctesting.NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 			path.EndpointA.ChannelID = ibctesting.FirstChannelID
-			counterpartyVersion = types.V1
+			counterpartyVersion = types.Version
 
-			cbs, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(ibctesting.TransferPort)
-			s.Require().True(ok)
+			module, _, err := suite.chainA.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainA.GetContext(), ibctesting.TransferPort)
+			suite.Require().NoError(err)
+
+			cbs, ok := suite.chainA.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
 
 			tc.malleate() // explicitly change fields in channel and testChannel
 
-			err := cbs.OnChanOpenAck(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointA.Counterparty.ChannelID, counterpartyVersion)
+			err = cbs.OnChanOpenAck(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointA.Counterparty.ChannelID, counterpartyVersion)
 
-			if tc.expError == nil {
-				s.Require().NoError(err)
+			if tc.expPass {
+				suite.Require().NoError(err)
 			} else {
-				s.Require().Error(err)
-				s.Require().Contains(err.Error(), tc.expError.Error())
+				suite.Require().Error(err)
 			}
 		})
 	}
 }
 
-func (s *TransferTestSuite) TestOnRecvPacket() {
+func (suite *TransferTestSuite) TestOnRecvPacket() {
 	// This test suite mostly covers the top-level logic of the ibc module OnRecvPacket function
 	// The core logic is covered in keeper OnRecvPacket
 	var (
@@ -271,22 +281,23 @@ func (s *TransferTestSuite) TestOnRecvPacket() {
 
 				// Override expected attributes because this fails on unmarshaling packet data (so can't get the attributes)
 				expectedAttributes = []sdk.Attribute{
-					sdk.NewAttribute(types.AttributeKeySender, ""),
+					sdk.NewAttribute(sdk.AttributeKeyModule, types.ModuleName),
+					sdk.NewAttribute(sdk.AttributeKeySender, ""),
 					sdk.NewAttribute(types.AttributeKeyReceiver, ""),
 					sdk.NewAttribute(types.AttributeKeyDenom, ""),
 					sdk.NewAttribute(types.AttributeKeyAmount, ""),
 					sdk.NewAttribute(types.AttributeKeyMemo, ""),
 					sdk.NewAttribute(types.AttributeKeyAckSuccess, "false"),
-					sdk.NewAttribute(types.AttributeKeyAckError, "cannot unmarshal ICS20-V1 transfer packet data: invalid character 'i' looking for beginning of value: invalid type"),
+					sdk.NewAttribute(types.AttributeKeyAckError, "cannot unmarshal ICS-20 transfer packet data: invalid type"),
 				}
 			},
 			channeltypes.NewErrorAcknowledgement(ibcerrors.ErrInvalidType),
-			"cannot unmarshal ICS20-V1 transfer packet data: invalid character 'i' looking for beginning of value: invalid type",
+			"cannot unmarshal ICS-20 transfer packet data: invalid type",
 		},
 		{
 			"failure: receive disabled",
 			func() {
-				s.chainB.GetSimApp().TransferKeeper.SetParams(s.chainB.GetContext(), types.Params{ReceiveEnabled: false})
+				suite.chainB.GetSimApp().TransferKeeper.SetParams(suite.chainB.GetContext(), types.Params{ReceiveEnabled: false})
 			},
 			channeltypes.NewErrorAcknowledgement(types.ErrReceiveDisabled),
 			"fungible token transfers to this chain are disabled",
@@ -294,26 +305,24 @@ func (s *TransferTestSuite) TestOnRecvPacket() {
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-			path = ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.Setup()
+			path = ibctesting.NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
 
-			token := types.Token{
-				Denom:  types.NewDenom(sdk.DefaultBondDenom),
-				Amount: sdkmath.NewInt(100).String(),
-			}
+			coin := sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))
 			packetData := types.NewFungibleTokenPacketData(
-				token.Denom.Path(),
-				token.Amount,
-				s.chainA.SenderAccount.GetAddress().String(),
-				s.chainB.SenderAccount.GetAddress().String(),
+				coin.Denom,
+				coin.Amount.String(),
+				suite.chainA.SenderAccount.GetAddress().String(),
+				suite.chainB.SenderAccount.GetAddress().String(),
 				"",
 			)
 
 			expectedAttributes = []sdk.Attribute{
-				sdk.NewAttribute(types.AttributeKeySender, packetData.Sender),
+				sdk.NewAttribute(sdk.AttributeKeyModule, types.ModuleName),
+				sdk.NewAttribute(sdk.AttributeKeySender, packetData.Sender),
 				sdk.NewAttribute(types.AttributeKeyReceiver, packetData.Receiver),
 				sdk.NewAttribute(types.AttributeKeyDenom, packetData.Denom),
 				sdk.NewAttribute(types.AttributeKeyAmount, packetData.Amount),
@@ -329,17 +338,18 @@ func (s *TransferTestSuite) TestOnRecvPacket() {
 			}
 
 			seq := uint64(1)
-			packet = channeltypes.NewPacket(packetData.GetBytes(), seq, path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, clienttypes.ZeroHeight(), s.chainA.GetTimeoutTimestamp())
+			timeout := suite.chainA.GetTimeoutHeight()
+			packet = channeltypes.NewPacket(packetData.GetBytes(), seq, path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, timeout, 0)
 
-			ctx := s.chainB.GetContext()
-			cbs, ok := s.chainB.App.GetIBCKeeper().PortKeeper.Route(ibctesting.TransferPort)
-			s.Require().True(ok)
+			ctx := suite.chainB.GetContext()
+			cbs, ok := suite.chainB.App.GetIBCKeeper().PortKeeper.Router.GetRoute(ibctesting.TransferPort)
+			suite.Require().True(ok)
 
 			tc.malleate() // change fields in packet
 
-			ack := cbs.OnRecvPacket(ctx, path.EndpointB.GetChannel().Version, packet, s.chainB.SenderAccount.GetAddress())
+			ack := cbs.OnRecvPacket(ctx, packet, suite.chainB.SenderAccount.GetAddress())
 
-			s.Require().Equal(tc.expAck, ack)
+			suite.Require().Equal(tc.expAck, ack)
 
 			expectedEvents := sdk.Events{
 				sdk.NewEvent(
@@ -348,13 +358,12 @@ func (s *TransferTestSuite) TestOnRecvPacket() {
 				),
 			}.ToABCIEvents()
 
-			expectedEvents = sdk.MarkEventsToIndex(expectedEvents, map[string]struct{}{})
-			ibctesting.AssertEvents(&s.Suite, expectedEvents, ctx.EventManager().Events().ToABCIEvents())
+			ibctesting.AssertEvents(&suite.Suite, expectedEvents, ctx.EventManager().Events().ToABCIEvents())
 		})
 	}
 }
 
-func (s *TransferTestSuite) TestOnAcknowledgePacket() {
+func (suite *TransferTestSuite) TestOnAcknowledgePacket() {
 	var (
 		path   *ibctesting.Path
 		packet channeltypes.Packet
@@ -376,7 +385,7 @@ func (s *TransferTestSuite) TestOnAcknowledgePacket() {
 		{
 			"success: refund coins",
 			func() {
-				ack = channeltypes.NewErrorAcknowledgement(ibcerrors.ErrInsufficientFunds).Acknowledgement()
+				ack = channeltypes.NewErrorAcknowledgement(types.ErrInvalidAmount).Acknowledgement()
 			},
 			nil,
 			true,
@@ -384,7 +393,7 @@ func (s *TransferTestSuite) TestOnAcknowledgePacket() {
 		{
 			"cannot refund ack on non-existent channel",
 			func() {
-				ack = channeltypes.NewErrorAcknowledgement(ibcerrors.ErrInsufficientFunds).Acknowledgement()
+				ack = channeltypes.NewErrorAcknowledgement(types.ErrInvalidAmount).Acknowledgement()
 
 				packet.SourceChannel = "channel-100"
 			},
@@ -396,7 +405,7 @@ func (s *TransferTestSuite) TestOnAcknowledgePacket() {
 			func() {
 				packet.Data = []byte("invalid data")
 			},
-			ibcerrors.ErrInvalidType,
+			ibcerrors.ErrUnknownRequest,
 			false,
 		},
 		{
@@ -412,81 +421,67 @@ func (s *TransferTestSuite) TestOnAcknowledgePacket() {
 			func() {
 				ack = channeltypes.NewErrorAcknowledgement(ibcerrors.ErrInsufficientFunds).Acknowledgement()
 
-				cbs, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(ibctesting.TransferPort)
-				s.Require().True(ok)
+				cbs, ok := suite.chainA.App.GetIBCKeeper().PortKeeper.Router.GetRoute(ibctesting.TransferPort)
+				suite.Require().True(ok)
 
-				s.Require().NoError(cbs.OnAcknowledgementPacket(s.chainA.GetContext(), path.EndpointA.GetChannel().Version, packet, ack, s.chainA.SenderAccount.GetAddress()))
+				suite.Require().NoError(cbs.OnAcknowledgementPacket(suite.chainA.GetContext(), packet, ack, suite.chainA.SenderAccount.GetAddress()))
 			},
 			errors.New("unable to unescrow tokens"),
-			false,
-		},
-		{
-			// See https://github.com/cosmos/ibc-go/security/advisories/GHSA-jg6f-48ff-5xrw
-			"non-deterministic JSON ack serialization should return an error",
-			func() {
-				// Create a valid acknowledgement using deterministic serialization.
-				ack = channeltypes.NewResultAcknowledgement([]byte{byte(1)}).Acknowledgement()
-				// Introduce non-determinism: insert an extra space after the first character '{'
-				// This will deserialize correctly but fail to re-serialize to the expected bytes.
-				if len(ack) > 0 && ack[0] == '{' {
-					ack = []byte("{ " + string(ack[1:]))
-				}
-			},
-			errors.New("acknowledgement did not marshal to expected bytes"),
 			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-			path = ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.Setup()
+			path = ibctesting.NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
 
-			timeoutHeight := s.chainA.GetTimeoutHeight()
+			timeoutHeight := suite.chainA.GetTimeoutHeight()
 			msg := types.NewMsgTransfer(
 				path.EndpointA.ChannelConfig.PortID,
 				path.EndpointA.ChannelID,
 				ibctesting.TestCoin,
-				s.chainA.SenderAccount.GetAddress().String(),
-				s.chainB.SenderAccount.GetAddress().String(),
+				suite.chainA.SenderAccount.GetAddress().String(),
+				suite.chainB.SenderAccount.GetAddress().String(),
 				timeoutHeight,
 				0,
 				"",
 			)
-			res, err := s.chainA.SendMsgs(msg)
-			s.Require().NoError(err) // message committed
+			res, err := suite.chainA.SendMsgs(msg)
+			suite.Require().NoError(err) // message committed
 
-			packet, err = ibctesting.ParseV1PacketFromEvents(res.Events)
-			s.Require().NoError(err)
+			packet, err = ibctesting.ParsePacketFromEvents(res.Events)
+			suite.Require().NoError(err)
 
-			cbs, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(ibctesting.TransferPort)
-			s.Require().True(ok)
+			cbs, ok := suite.chainA.App.GetIBCKeeper().PortKeeper.Router.GetRoute(ibctesting.TransferPort)
+			suite.Require().True(ok)
 
 			ack = channeltypes.NewResultAcknowledgement([]byte{byte(1)}).Acknowledgement()
 
 			tc.malleate() // change fields in packet
 
-			err = cbs.OnAcknowledgementPacket(s.chainA.GetContext(), path.EndpointA.GetChannel().Version, packet, ack, s.chainA.SenderAccount.GetAddress())
+			err = cbs.OnAcknowledgementPacket(suite.chainA.GetContext(), packet, ack, suite.chainA.SenderAccount.GetAddress())
 
 			if tc.expError == nil {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
 				if tc.expRefund {
 					escrowAddress := types.GetEscrowAddress(packet.GetSourcePort(), packet.GetSourceChannel())
-					escrowBalanceAfter := s.chainA.GetSimApp().BankKeeper.GetBalance(s.chainA.GetContext(), escrowAddress, sdk.DefaultBondDenom)
-					s.Require().Equal(sdkmath.NewInt(0), escrowBalanceAfter.Amount)
+					escrowBalanceAfter := suite.chainA.GetSimApp().BankKeeper.GetBalance(suite.chainA.GetContext(), escrowAddress, sdk.DefaultBondDenom)
+					suite.Require().Equal(sdkmath.NewInt(0), escrowBalanceAfter.Amount)
 				}
 			} else {
-				s.Require().Error(err)
-				s.Require().Contains(err.Error(), tc.expError.Error())
+				suite.Require().Error(err)
+				suite.Require().Contains(err.Error(), tc.expError.Error())
 			}
 		})
 	}
 }
 
-func (s *TransferTestSuite) TestOnTimeoutPacket() {
+func (suite *TransferTestSuite) TestOnTimeoutPacket() {
 	var path *ibctesting.Path
 	var packet channeltypes.Packet
 
@@ -516,73 +511,142 @@ func (s *TransferTestSuite) TestOnTimeoutPacket() {
 			func() {
 				packet.Data = []byte("invalid data")
 			},
-			ibcerrors.ErrInvalidType,
+			ibcerrors.ErrUnknownRequest,
 		},
 		{
 			"already timed-out packet",
 			ibctesting.TestCoin,
 			func() {
-				cbs, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(ibctesting.TransferPort)
-				s.Require().True(ok)
+				cbs, ok := suite.chainA.App.GetIBCKeeper().PortKeeper.Router.GetRoute(ibctesting.TransferPort)
+				suite.Require().True(ok)
 
-				s.Require().NoError(cbs.OnTimeoutPacket(s.chainA.GetContext(), path.EndpointA.GetChannel().Version, packet, s.chainA.SenderAccount.GetAddress()))
+				suite.Require().NoError(cbs.OnTimeoutPacket(suite.chainA.GetContext(), packet, suite.chainA.SenderAccount.GetAddress()))
 			},
 			errors.New("unable to unescrow tokens"),
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest() // reset
+		tc := tc
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
 
-			path = ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.Setup()
+			path = ibctesting.NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
 
-			timeoutHeight := s.chainA.GetTimeoutHeight()
+			timeoutHeight := suite.chainA.GetTimeoutHeight()
 			msg := types.NewMsgTransfer(
 				path.EndpointA.ChannelConfig.PortID,
 				path.EndpointA.ChannelID,
 				tc.coinsToSendToB,
-				s.chainA.SenderAccount.GetAddress().String(),
-				s.chainB.SenderAccount.GetAddress().String(),
+				suite.chainA.SenderAccount.GetAddress().String(),
+				suite.chainB.SenderAccount.GetAddress().String(),
 				timeoutHeight,
 				0,
 				"",
 			)
-			res, err := s.chainA.SendMsgs(msg)
-			s.Require().NoError(err) // message committed
+			res, err := suite.chainA.SendMsgs(msg)
+			suite.Require().NoError(err) // message committed
 
-			packet, err = ibctesting.ParseV1PacketFromEvents(res.Events)
-			s.Require().NoError(err)
+			packet, err = ibctesting.ParsePacketFromEvents(res.Events)
+			suite.Require().NoError(err)
 
-			cbs, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(ibctesting.TransferPort)
-			s.Require().True(ok)
+			cbs, ok := suite.chainA.App.GetIBCKeeper().PortKeeper.Router.GetRoute(ibctesting.TransferPort)
+			suite.Require().True(ok)
 
 			tc.malleate() // change fields in packet
 
-			err = cbs.OnTimeoutPacket(s.chainA.GetContext(), path.EndpointA.GetChannel().Version, packet, s.chainA.SenderAccount.GetAddress())
+			err = cbs.OnTimeoutPacket(suite.chainA.GetContext(), packet, suite.chainA.SenderAccount.GetAddress())
 
 			if tc.expError == nil {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
 				escrowAddress := types.GetEscrowAddress(packet.GetSourcePort(), packet.GetSourceChannel())
-				escrowBalanceAfter := s.chainA.GetSimApp().BankKeeper.GetBalance(s.chainA.GetContext(), escrowAddress, sdk.DefaultBondDenom)
-				s.Require().Equal(sdkmath.NewInt(0), escrowBalanceAfter.Amount)
+				escrowBalanceAfter := suite.chainA.GetSimApp().BankKeeper.GetBalance(suite.chainA.GetContext(), escrowAddress, sdk.DefaultBondDenom)
+				suite.Require().Equal(sdkmath.NewInt(0), escrowBalanceAfter.Amount)
 			} else {
-				s.Require().Error(err)
-				s.Require().Contains(err.Error(), tc.expError.Error())
+				suite.Require().Error(err)
+				suite.Require().Contains(err.Error(), tc.expError.Error())
 			}
 		})
 	}
 }
 
-func (s *TransferTestSuite) TestPacketDataUnmarshalerInterface() {
-	var (
-		sender   = sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
-		receiver = sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+func (suite *TransferTestSuite) TestOnChanUpgradeInit() {
+	var path *ibctesting.Path
 
-		data              []byte
-		initialPacketData any
+	testCases := []struct {
+		name     string
+		malleate func()
+		expError error
+	}{
+		{
+			"success",
+			func() {}, // successful happy path for a standalone transfer app is swapping out the underlying connection
+			nil,
+		},
+		{
+			"invalid upgrade connection",
+			func() {
+				path.EndpointA.ChannelConfig.ProposedUpgrade.Fields.ConnectionHops = []string{"connection-100"}
+				path.EndpointB.ChannelConfig.ProposedUpgrade.Fields.ConnectionHops = []string{"connection-100"}
+			},
+			connectiontypes.ErrConnectionNotFound,
+		},
+		{
+			"invalid upgrade ordering",
+			func() {
+				path.EndpointA.ChannelConfig.ProposedUpgrade.Fields.Ordering = channeltypes.ORDERED
+				path.EndpointB.ChannelConfig.ProposedUpgrade.Fields.Ordering = channeltypes.ORDERED
+			},
+			channeltypes.ErrInvalidChannelOrdering,
+		},
+		{
+			"invalid upgrade version",
+			func() {
+				path.EndpointA.ChannelConfig.ProposedUpgrade.Fields.Version = ibctesting.InvalidID
+				path.EndpointB.ChannelConfig.ProposedUpgrade.Fields.Version = ibctesting.InvalidID
+			},
+			types.ErrInvalidVersion,
+		},
+	}
+
+	for _, tc := range testCases {
+		tc := tc
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
+
+			path = NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
+
+			// configure the channel upgrade to modify the underlying connection
+			upgradePath := ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(upgradePath)
+
+			path.EndpointA.ChannelConfig.ProposedUpgrade.Fields.ConnectionHops = []string{upgradePath.EndpointA.ConnectionID}
+			path.EndpointB.ChannelConfig.ProposedUpgrade.Fields.ConnectionHops = []string{upgradePath.EndpointB.ConnectionID}
+
+			tc.malleate()
+
+			err := path.EndpointA.ChanUpgradeInit()
+
+			expPass := tc.expError == nil
+			if expPass {
+				suite.Require().NoError(err)
+				upgrade := path.EndpointA.GetChannelUpgrade()
+				suite.Require().Equal(upgradePath.EndpointA.ConnectionID, upgrade.Fields.ConnectionHops[0])
+			} else {
+				suite.Require().Error(err)
+				suite.Require().Contains(err.Error(), tc.expError.Error())
+			}
+		})
+	}
+}
+
+func (suite *TransferTestSuite) TestOnChanUpgradeTry() {
+	var (
+		counterpartyUpgrade channeltypes.Upgrade
+		path                *ibctesting.Path
 	)
 
 	testCases := []struct {
@@ -591,77 +655,205 @@ func (s *TransferTestSuite) TestPacketDataUnmarshalerInterface() {
 		expError error
 	}{
 		{
+			"success",
+			func() {}, // successful happy path for a standalone transfer app is swapping out the underlying connection
+			nil,
+		},
+		{
+			"invalid upgrade ordering",
+			func() {
+				counterpartyUpgrade.Fields.Ordering = channeltypes.ORDERED
+			},
+			channeltypes.ErrInvalidChannelOrdering,
+		},
+		{
+			"invalid upgrade version",
+			func() {
+				counterpartyUpgrade.Fields.Version = ibctesting.InvalidID
+			},
+			types.ErrInvalidVersion,
+		},
+	}
+
+	for _, tc := range testCases {
+		tc := tc
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
+
+			path = NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
+
+			// configure the channel upgrade to modify the underlying connection
+			upgradePath := ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(upgradePath)
+
+			path.EndpointA.ChannelConfig.ProposedUpgrade.Fields.ConnectionHops = []string{upgradePath.EndpointA.ConnectionID}
+			path.EndpointB.ChannelConfig.ProposedUpgrade.Fields.ConnectionHops = []string{upgradePath.EndpointB.ConnectionID}
+
+			err := path.EndpointA.ChanUpgradeInit()
+			suite.Require().NoError(err)
+
+			counterpartyUpgrade = path.EndpointA.GetChannelUpgrade()
+
+			tc.malleate()
+
+			module, _, err := suite.chainB.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainB.GetContext(), types.PortID)
+			suite.Require().NoError(err)
+
+			app, ok := suite.chainB.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
+
+			cbs, ok := app.(porttypes.UpgradableModule)
+			suite.Require().True(ok)
+
+			version, err := cbs.OnChanUpgradeTry(
+				suite.chainB.GetContext(), path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID,
+				counterpartyUpgrade.Fields.Ordering, counterpartyUpgrade.Fields.ConnectionHops, counterpartyUpgrade.Fields.Version,
+			)
+
+			expPass := tc.expError == nil
+			if expPass {
+				suite.Require().NoError(err)
+				suite.Require().Equal(types.Version, version)
+			} else {
+				suite.Require().Error(err)
+				suite.Require().Contains(err.Error(), tc.expError.Error())
+			}
+		})
+	}
+}
+
+func (suite *TransferTestSuite) TestOnChanUpgradeAck() {
+	var path *ibctesting.Path
+
+	testCases := []struct {
+		name     string
+		malleate func()
+		expError error
+	}{
+		{
+			"success",
+			func() {}, // successful happy path for a standalone transfer app is swapping out the underlying connection
+			nil,
+		},
+		{
+			"invalid upgrade version",
+			func() {
+				path.EndpointB.ChannelConfig.Version = ibctesting.InvalidID
+			},
+			types.ErrInvalidVersion,
+		},
+	}
+
+	for _, tc := range testCases {
+		tc := tc
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
+
+			path = NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
+
+			// configure the channel upgrade to modify the underlying connection
+			upgradePath := ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(upgradePath)
+
+			path.EndpointA.ChannelConfig.ProposedUpgrade.Fields.ConnectionHops = []string{upgradePath.EndpointA.ConnectionID}
+			path.EndpointB.ChannelConfig.ProposedUpgrade.Fields.ConnectionHops = []string{upgradePath.EndpointB.ConnectionID}
+
+			err := path.EndpointA.ChanUpgradeInit()
+			suite.Require().NoError(err)
+
+			err = path.EndpointB.ChanUpgradeTry()
+			suite.Require().NoError(err)
+
+			tc.malleate()
+
+			module, _, err := suite.chainA.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(suite.chainA.GetContext(), types.PortID)
+			suite.Require().NoError(err)
+
+			app, ok := suite.chainA.App.GetIBCKeeper().Router.GetRoute(module)
+			suite.Require().True(ok)
+
+			cbs, ok := app.(porttypes.UpgradableModule)
+			suite.Require().True(ok)
+
+			err = cbs.OnChanUpgradeAck(suite.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, path.EndpointB.ChannelConfig.Version)
+
+			expPass := tc.expError == nil
+			if expPass {
+				suite.Require().NoError(err)
+			} else {
+				suite.Require().Error(err)
+				suite.Require().Contains(err.Error(), tc.expError.Error())
+			}
+		})
+	}
+}
+
+func (suite *TransferTestSuite) TestPacketDataUnmarshalerInterface() {
+	var (
+		sender   = sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+		receiver = sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+
+		data          []byte
+		expPacketData types.FungibleTokenPacketData
+	)
+
+	testCases := []struct {
+		name     string
+		malleate func()
+		expPass  bool
+	}{
+		{
 			"success: valid packet data with memo",
 			func() {
-				initialPacketData = types.FungibleTokenPacketData{
+				expPacketData = types.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     "some memo",
 				}
-				data = initialPacketData.(types.FungibleTokenPacketData).GetBytes()
+				data = expPacketData.GetBytes()
 			},
-			nil,
+			true,
 		},
 		{
-			"success: valid packet data denom with trace",
+			"success: valid packet data without memo",
 			func() {
-				initialPacketData = types.FungibleTokenPacketData{
-					Denom:    "transfer/channel-0/atom",
+				expPacketData = types.FungibleTokenPacketData{
+					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     "",
 				}
-
-				data = initialPacketData.(types.FungibleTokenPacketData).GetBytes()
+				data = expPacketData.GetBytes()
 			},
-			nil,
+			true,
 		},
 		{
 			"failure: invalid packet data",
 			func() {
 				data = []byte("invalid packet data")
 			},
-			errors.New("cannot unmarshal ICS20-V1 transfer packet data: invalid character 'i' looking for beginning of value: invalid type"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
+		tc := tc
+		suite.Run(tc.name, func() {
 			tc.malleate()
 
-			path := ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.Setup()
+			packetData, err := transfer.IBCModule{}.UnmarshalPacketData(data)
 
-			transferStack, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(types.ModuleName)
-			s.Require().True(ok)
-
-			unmarshalerStack, ok := transferStack.(porttypes.PacketDataUnmarshaler)
-			s.Require().True(ok)
-
-			packetData, version, err := unmarshalerStack.UnmarshalPacketData(s.chainA.GetContext(), path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, data)
-
-			if tc.expError == nil {
-				s.Require().NoError(err)
-
-				v2PacketData, ok := packetData.(types.InternalTransferRepresentation)
-				s.Require().True(ok)
-				s.Require().Equal(path.EndpointA.ChannelConfig.Version, version)
-
-				if v1PacketData, ok := initialPacketData.(types.FungibleTokenPacketData); ok {
-					// Note: testing of the denom trace parsing/conversion should be done as part of testing internal conversion functions
-					s.Require().Equal(v1PacketData.Amount, v2PacketData.Token.Amount)
-					s.Require().Equal(v1PacketData.Sender, v2PacketData.Sender)
-					s.Require().Equal(v1PacketData.Receiver, v2PacketData.Receiver)
-					s.Require().Equal(v1PacketData.Memo, v2PacketData.Memo)
-				} else {
-					s.Require().Equal(initialPacketData.(types.InternalTransferRepresentation), v2PacketData)
-				}
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().Equal(expPacketData, packetData)
 			} else {
-				s.Require().Error(err)
-				s.Require().Contains(err.Error(), tc.expError.Error())
+				suite.Require().Error(err)
+				suite.Require().Nil(packetData)
 			}
 		})
 	}

@@ -9,13 +9,14 @@ import (
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	cmtbytes "github.com/cometbft/cometbft/libs/bytes"
-	cmttypes "github.com/cometbft/cometbft/types"
+	tmbytes "github.com/cometbft/cometbft/libs/bytes"
+	tmtypes "github.com/cometbft/cometbft/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	ibctm "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
-	"github.com/cosmos/ibc-go/v11/testing/simapp"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	ibctestingmock "github.com/cosmos/ibc-go/v8/testing/mock"
+	"github.com/cosmos/ibc-go/v8/testing/simapp"
 )
 
 const (
@@ -29,10 +30,9 @@ const (
 )
 
 var (
-	height             = clienttypes.NewHeight(0, 4)
-	newClientHeight    = clienttypes.NewHeight(1, 1)
-	upgradePath        = []string{"upgrade", "upgradedIBCState"}
-	invalidUpgradePath = []string{"upgrade", ""}
+	height          = clienttypes.NewHeight(0, 4)
+	newClientHeight = clienttypes.NewHeight(1, 1)
+	upgradePath     = []string{"upgrade", "upgradedIBCState"}
 )
 
 type TendermintTestSuite struct {
@@ -47,69 +47,69 @@ type TendermintTestSuite struct {
 	// TODO: deprecate usage in favor of testing package
 	ctx        sdk.Context
 	cdc        codec.Codec
-	privVal    cmttypes.PrivValidator
-	valSet     *cmttypes.ValidatorSet
-	signers    map[string]cmttypes.PrivValidator
-	valsHash   cmtbytes.HexBytes
+	privVal    tmtypes.PrivValidator
+	valSet     *tmtypes.ValidatorSet
+	signers    map[string]tmtypes.PrivValidator
+	valsHash   tmbytes.HexBytes
 	header     *ibctm.Header
 	now        time.Time
 	headerTime time.Time
 	clientTime time.Time
 }
 
-func TestTendermintTestSuite(t *testing.T) {
-	testifysuite.Run(t, new(TendermintTestSuite))
-}
-
-func (s *TendermintTestSuite) SetupTest() {
-	s.coordinator = ibctesting.NewCoordinator(s.T(), 2)
-	s.chainA = s.coordinator.GetChain(ibctesting.GetChainID(1))
-	s.chainB = s.coordinator.GetChain(ibctesting.GetChainID(2))
+func (suite *TendermintTestSuite) SetupTest() {
+	suite.coordinator = ibctesting.NewCoordinator(suite.T(), 2)
+	suite.chainA = suite.coordinator.GetChain(ibctesting.GetChainID(1))
+	suite.chainB = suite.coordinator.GetChain(ibctesting.GetChainID(2))
 	// commit some blocks so that QueryProof returns valid proof (cannot return valid query if height <= 1)
-	s.coordinator.CommitNBlocks(s.chainA, 2)
-	s.coordinator.CommitNBlocks(s.chainB, 2)
+	suite.coordinator.CommitNBlocks(suite.chainA, 2)
+	suite.coordinator.CommitNBlocks(suite.chainB, 2)
 
 	// TODO: deprecate usage in favor of testing package
 	checkTx := false
-	app := simapp.Setup(s.T(), checkTx)
+	app := simapp.Setup(suite.T(), checkTx)
 
-	s.cdc = app.AppCodec()
+	suite.cdc = app.AppCodec()
 
 	// now is the time of the current chain, must be after the updating header
 	// mocks ctx.BlockTime()
-	s.now = time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
-	s.clientTime = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	suite.now = time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
+	suite.clientTime = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	// Header time is intended to be time for any new header used for updates
-	s.headerTime = time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
+	suite.headerTime = time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
 
-	s.privVal = cmttypes.NewMockPV()
+	suite.privVal = ibctestingmock.NewPV()
 
-	pubKey, err := s.privVal.GetPubKey()
-	s.Require().NoError(err)
+	pubKey, err := suite.privVal.GetPubKey()
+	suite.Require().NoError(err)
 
 	heightMinus1 := clienttypes.NewHeight(0, height.RevisionHeight-1)
 
-	val := cmttypes.NewValidator(pubKey, 10)
-	s.signers = make(map[string]cmttypes.PrivValidator)
-	s.signers[val.Address.String()] = s.privVal
-	s.valSet = cmttypes.NewValidatorSet([]*cmttypes.Validator{val})
-	s.valsHash = s.valSet.Hash()
-	s.header = s.chainA.CreateTMClientHeader(chainID, int64(height.RevisionHeight), heightMinus1, s.now, s.valSet, s.valSet, s.valSet, s.signers)
-	s.ctx = app.NewContext(checkTx)
+	val := tmtypes.NewValidator(pubKey, 10)
+	suite.signers = make(map[string]tmtypes.PrivValidator)
+	suite.signers[val.Address.String()] = suite.privVal
+	suite.valSet = tmtypes.NewValidatorSet([]*tmtypes.Validator{val})
+	suite.valsHash = suite.valSet.Hash()
+	suite.header = suite.chainA.CreateTMClientHeader(chainID, int64(height.RevisionHeight), heightMinus1, suite.now, suite.valSet, suite.valSet, suite.valSet, suite.signers)
+	suite.ctx = app.BaseApp.NewContext(checkTx)
 }
 
-func getAltSigners(altVal *cmttypes.Validator, altPrivVal cmttypes.PrivValidator) map[string]cmttypes.PrivValidator {
-	return map[string]cmttypes.PrivValidator{altVal.Address.String(): altPrivVal}
+func getAltSigners(altVal *tmtypes.Validator, altPrivVal tmtypes.PrivValidator) map[string]tmtypes.PrivValidator {
+	return map[string]tmtypes.PrivValidator{altVal.Address.String(): altPrivVal}
 }
 
-func getBothSigners(s *TendermintTestSuite, altVal *cmttypes.Validator, altPrivVal cmttypes.PrivValidator) (*cmttypes.ValidatorSet, map[string]cmttypes.PrivValidator) {
+func getBothSigners(suite *TendermintTestSuite, altVal *tmtypes.Validator, altPrivVal tmtypes.PrivValidator) (*tmtypes.ValidatorSet, map[string]tmtypes.PrivValidator) {
 	// Create bothValSet with both suite validator and altVal. Would be valid update
-	bothValSet := cmttypes.NewValidatorSet(append(s.valSet.Validators, altVal))
+	bothValSet := tmtypes.NewValidatorSet(append(suite.valSet.Validators, altVal))
 	// Create signer array and ensure it is in same order as bothValSet
-	_, suiteVal := s.valSet.GetByIndex(0)
-	bothSigners := map[string]cmttypes.PrivValidator{
-		suiteVal.Address.String(): s.privVal,
+	_, suiteVal := suite.valSet.GetByIndex(0)
+	bothSigners := map[string]tmtypes.PrivValidator{
+		suiteVal.Address.String(): suite.privVal,
 		altVal.Address.String():   altPrivVal,
 	}
 	return bothValSet, bothSigners
+}
+
+func TestTendermintTestSuite(t *testing.T) {
+	testifysuite.Run(t, new(TendermintTestSuite))
 }

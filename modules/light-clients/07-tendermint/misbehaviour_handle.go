@@ -6,15 +6,15 @@ import (
 	"time"
 
 	errorsmod "cosmossdk.io/errors"
+	storetypes "cosmossdk.io/store/types"
 
 	"github.com/cosmos/cosmos-sdk/codec"
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	cmttypes "github.com/cometbft/cometbft/types"
+	tmtypes "github.com/cometbft/cometbft/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 // CheckForMisbehaviour detects duplicate height misbehaviour and BFT time violation misbehaviour
@@ -31,7 +31,7 @@ func (ClientState) CheckForMisbehaviour(ctx sdk.Context, cdc codec.BinaryCodec, 
 		if existingConsState, found := GetConsensusState(clientStore, cdc, tmHeader.GetHeight()); found {
 			// This header has already been submitted and the necessary state is already stored
 			// in client store, thus we can return early without further validation.
-			if reflect.DeepEqual(existingConsState, tmHeader.ConsensusState()) {
+			if reflect.DeepEqual(existingConsState, tmHeader.ConsensusState()) { //nolint:gosimple
 				return false
 			}
 
@@ -57,12 +57,12 @@ func (ClientState) CheckForMisbehaviour(ctx sdk.Context, cdc codec.BinaryCodec, 
 		// if heights are equal check that this is valid misbehaviour of a fork
 		// otherwise if heights are unequal check that this is valid misbehavior of BFT time violation
 		if msg.Header1.GetHeight().EQ(msg.Header2.GetHeight()) {
-			blockID1, err := cmttypes.BlockIDFromProto(&msg.Header1.Commit.BlockID)
+			blockID1, err := tmtypes.BlockIDFromProto(&msg.Header1.SignedHeader.Commit.BlockID)
 			if err != nil {
 				return false
 			}
 
-			blockID2, err := cmttypes.BlockIDFromProto(&msg.Header2.Commit.BlockID)
+			blockID2, err := tmtypes.BlockIDFromProto(&msg.Header2.SignedHeader.Commit.BlockID)
 			if err != nil {
 				return false
 			}
@@ -71,13 +71,12 @@ func (ClientState) CheckForMisbehaviour(ctx sdk.Context, cdc codec.BinaryCodec, 
 			if !bytes.Equal(blockID1.Hash, blockID2.Hash) {
 				return true
 			}
-		} else if !msg.Header1.Header.Time.After(msg.Header2.Header.Time) {
+
+		} else if !msg.Header1.SignedHeader.Header.Time.After(msg.Header2.SignedHeader.Header.Time) {
 			// Header1 is at greater height than Header2, therefore Header1 time must be less than or equal to
 			// Header2 time in order to be valid misbehaviour (violation of monotonic time).
 			return true
 		}
-	default:
-		return false
 	}
 
 	return false
@@ -129,12 +128,12 @@ func (cs *ClientState) verifyMisbehaviour(ctx sdk.Context, clientStore storetype
 func checkMisbehaviourHeader(
 	clientState *ClientState, consState *ConsensusState, header *Header, currentTimestamp time.Time,
 ) error {
-	tmTrustedValset, err := cmttypes.ValidatorSetFromProto(header.TrustedValidators)
+	tmTrustedValset, err := tmtypes.ValidatorSetFromProto(header.TrustedValidators)
 	if err != nil {
 		return errorsmod.Wrap(err, "trusted validator set is not tendermint validator set type")
 	}
 
-	tmCommit, err := cmttypes.CommitFromProto(header.Commit)
+	tmCommit, err := tmtypes.CommitFromProto(header.Commit)
 	if err != nil {
 		return errorsmod.Wrap(err, "commit is not tendermint commit type")
 	}

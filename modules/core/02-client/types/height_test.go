@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 )
 
 func TestZeroHeight(t *testing.T) {
@@ -30,21 +30,20 @@ func TestCompareHeights(t *testing.T) {
 	}
 
 	for i, tc := range testCases {
+		i, tc := i, tc
 		t.Run(tc.name, func(t *testing.T) {
 			compare := tc.height1.Compare(tc.height2)
 
 			switch tc.compareSign {
 			case -1:
-				require.Equal(t, tc.compareSign, compare, "case %d: %s should return negative value on comparison, got: %d",
+				require.True(t, compare == -1, "case %d: %s should return negative value on comparison, got: %d",
 					i, tc.name, compare)
 			case 0:
-				require.Equal(t, tc.compareSign, compare, "case %d: %s should return zero on comparison, got: %d",
+				require.True(t, compare == 0, "case %d: %s should return zero on comparison, got: %d",
 					i, tc.name, compare)
 			case 1:
-				require.Equal(t, tc.compareSign, compare, "case %d: %s should return positive value on comparison, got: %d",
+				require.True(t, compare == 1, "case %d: %s should return positive value on comparison, got: %d",
 					i, tc.name, compare)
-			default:
-				t.Fatalf("unexpected compareSign: %d", tc.compareSign)
 			}
 		})
 	}
@@ -87,16 +86,16 @@ func TestString(t *testing.T) {
 	require.Equal(t, types.NewHeight(3, 10), parse, "parse height returns wrong height")
 }
 
-func (s *TypesTestSuite) TestMustParseHeight() {
-	s.Require().Panics(func() {
+func (suite *TypesTestSuite) TestMustParseHeight() {
+	suite.Require().Panics(func() {
 		types.MustParseHeight("height")
 	})
 
-	s.Require().NotPanics(func() {
+	suite.Require().NotPanics(func() {
 		types.MustParseHeight("111-1")
 	})
 
-	s.Require().NotPanics(func() {
+	suite.Require().NotPanics(func() {
 		types.MustParseHeight("0-0")
 	})
 }
@@ -136,7 +135,7 @@ func TestSetRevisionNumber(t *testing.T) {
 	// Test SetRevisionNumber
 	chainID, err := types.SetRevisionNumber("gaiamainnet", 3)
 	require.Error(t, err, "invalid revision format passed SetRevisionNumber")
-	require.Empty(t, chainID, "invalid revision format returned non-empty string on SetRevisionNumber")
+	require.Equal(t, "", chainID, "invalid revision format returned non-empty string on SetRevisionNumber")
 	chainID = "gaiamainnet-3"
 
 	chainID, err = types.SetRevisionNumber(chainID, 4)
@@ -144,18 +143,18 @@ func TestSetRevisionNumber(t *testing.T) {
 	require.Equal(t, "gaiamainnet-4", chainID, "valid revision format returned incorrect string on SetRevisionNumber")
 }
 
-func (s *TypesTestSuite) TestSelfHeight() {
-	ctx := s.chainA.GetContext()
+func (suite *TypesTestSuite) TestSelfHeight() {
+	ctx := suite.chainA.GetContext()
 
 	// Test default revision
 	ctx = ctx.WithChainID("gaiamainnet")
 	ctx = ctx.WithBlockHeight(10)
 	height := types.GetSelfHeight(ctx)
-	s.Require().Equal(types.NewHeight(0, 10), height, "default self height failed")
+	suite.Require().Equal(types.NewHeight(0, 10), height, "default self height failed")
 
 	// Test successful revision format
 	ctx = ctx.WithChainID("gaiamainnet-3")
 	ctx = ctx.WithBlockHeight(18)
 	height = types.GetSelfHeight(ctx)
-	s.Require().Equal(types.NewHeight(3, 18), height, "valid self height failed")
+	suite.Require().Equal(types.NewHeight(3, 18), height, "valid self height failed")
 }

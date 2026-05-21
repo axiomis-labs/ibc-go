@@ -4,13 +4,13 @@ import (
 	"reflect"
 
 	errorsmod "cosmossdk.io/errors"
+	storetypes "cosmossdk.io/store/types"
 
 	"github.com/cosmos/cosmos-sdk/codec"
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 // CheckSubstituteAndUpdateState verifies that the subject is allowed to be updated by
@@ -20,7 +20,7 @@ import (
 // the client has been disallowed to be updated by a governance proposal,
 // the substitute is not a solo machine, or the current public key equals
 // the new public key.
-func (cs *ClientState) CheckSubstituteAndUpdateState(
+func (cs ClientState) CheckSubstituteAndUpdateState(
 	ctx sdk.Context, cdc codec.BinaryCodec, subjectClientStore,
 	_ storetypes.KVStore, substituteClient exported.ClientState,
 ) error {
@@ -48,7 +48,7 @@ func (cs *ClientState) CheckSubstituteAndUpdateState(
 	cs.ConsensusState = substituteClientState.ConsensusState
 	cs.IsFrozen = false
 
-	setClientState(subjectClientStore, cdc, cs)
+	setClientState(subjectClientStore, cdc, &cs)
 
 	return nil
 }

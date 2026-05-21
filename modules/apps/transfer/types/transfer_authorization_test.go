@@ -6,14 +6,11 @@ import (
 	sdkmath "cosmossdk.io/math"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	"github.com/cosmos/cosmos-sdk/x/authz"
+	authz "github.com/cosmos/cosmos-sdk/x/authz"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
-	"github.com/cosmos/ibc-go/v11/testing/mock"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	"github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 const (
@@ -21,9 +18,9 @@ const (
 	testMemo2 = `{"forward":{"channel":"channel-11","port":"transfer","receiver":"stars1twfv52yxcyykx2lcvgl42svw46hsm5dd4ww6xy","retries":2,"timeout":1712146014542131200}}`
 )
 
-func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
+func (suite *TypesTestSuite) TestTransferAuthorizationAccept() {
 	var (
-		msgTransfer   *types.MsgTransfer
+		msgTransfer   types.MsgTransfer
 		transferAuthz types.TransferAuthorization
 	)
 
@@ -36,11 +33,11 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 			"success",
 			func() {},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				s.Require().True(res.Accept)
-				s.Require().True(res.Delete)
-				s.Require().Nil(res.Updated)
+				suite.Require().True(res.Accept)
+				suite.Require().True(res.Delete)
+				suite.Require().Nil(res.Updated)
 			},
 		},
 		{
@@ -49,16 +46,16 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				msgTransfer.Token = sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(50))
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				s.Require().True(res.Accept)
-				s.Require().False(res.Delete)
+				suite.Require().True(res.Accept)
+				suite.Require().False(res.Delete)
 
 				updatedAuthz, ok := res.Updated.(*types.TransferAuthorization)
-				s.Require().True(ok)
+				suite.Require().True(ok)
 
 				isEqual := updatedAuthz.Allocations[0].SpendLimit.Equal(sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(50))))
-				s.Require().True(isEqual)
+				suite.Require().True(isEqual)
 			},
 		},
 		{
@@ -67,11 +64,35 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				transferAuthz.Allocations[0].AllowList = []string{}
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				s.Require().True(res.Accept)
-				s.Require().True(res.Delete)
-				s.Require().Nil(res.Updated)
+				suite.Require().True(res.Accept)
+				suite.Require().True(res.Delete)
+				suite.Require().Nil(res.Updated)
+			},
+		},
+		{
+			"success: with multiple allocations",
+			func() {
+				alloc := types.Allocation{
+					SourcePort:    ibctesting.MockPort,
+					SourceChannel: "channel-9",
+					SpendLimit:    ibctesting.TestCoins,
+				}
+
+				transferAuthz.Allocations = append(transferAuthz.Allocations, alloc)
+			},
+			func(res authz.AcceptResponse, err error) {
+				suite.Require().NoError(err)
+
+				suite.Require().True(res.Accept)
+				suite.Require().False(res.Delete)
+
+				updatedAuthz, ok := res.Updated.(*types.TransferAuthorization)
+				suite.Require().True(ok)
+
+				// assert spent spendlimit is removed from the list
+				suite.Require().Len(updatedAuthz.Allocations, 1)
 			},
 		},
 		{
@@ -80,11 +101,11 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				transferAuthz.Allocations[0].SpendLimit = sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, types.UnboundedSpendLimit()))
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				s.Require().True(res.Accept)
-				s.Require().False(res.Delete)
-				s.Require().Nil(res.Updated)
+				suite.Require().True(res.Accept)
+				suite.Require().False(res.Delete)
+				suite.Require().Nil(res.Updated)
 			},
 		},
 		{
@@ -94,11 +115,11 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				transferAuthz.Allocations[0].AllowedPacketData = allowedList
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				s.Require().True(res.Accept)
-				s.Require().True(res.Delete)
-				s.Require().Nil(res.Updated)
+				suite.Require().True(res.Accept)
+				suite.Require().True(res.Delete)
+				suite.Require().Nil(res.Updated)
 			},
 		},
 		{
@@ -109,11 +130,11 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				msgTransfer.Memo = testMemo1
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				s.Require().True(res.Accept)
-				s.Require().True(res.Delete)
-				s.Require().Nil(res.Updated)
+				suite.Require().True(res.Accept)
+				suite.Require().True(res.Delete)
+				suite.Require().Nil(res.Updated)
 			},
 		},
 		{
@@ -124,11 +145,11 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				msgTransfer.Memo = testMemo1
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
-				s.Require().True(res.Accept)
-				s.Require().True(res.Delete)
-				s.Require().Nil(res.Updated)
+				suite.Require().True(res.Accept)
+				suite.Require().True(res.Delete)
+				suite.Require().Nil(res.Updated)
 			},
 		},
 		{
@@ -139,7 +160,7 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				msgTransfer.Memo = testMemo1
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().Error(err)
+				suite.Require().Error(err)
 			},
 		},
 		{
@@ -150,8 +171,8 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				msgTransfer.Memo = testMemo2
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().Error(err)
-				s.Require().ErrorContains(err, fmt.Sprintf("not allowed memo: %s", testMemo2))
+				suite.Require().Error(err)
+				suite.Require().ErrorContains(err, fmt.Sprintf("not allowed memo: %s", testMemo2))
 			},
 		},
 		{
@@ -166,19 +187,19 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				msgTransfer.Token = sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(50))
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().NoError(err)
+				suite.Require().NoError(err)
 
 				updatedTransferAuthz, ok := res.Updated.(*types.TransferAuthorization)
-				s.Require().True(ok)
+				suite.Require().True(ok)
 
 				remainder := updatedTransferAuthz.Allocations[0].SpendLimit.AmountOf(sdk.DefaultBondDenom)
-				s.Require().True(sdkmath.NewInt(50).Equal(remainder))
+				suite.Require().True(sdkmath.NewInt(50).Equal(remainder))
 
 				remainder = updatedTransferAuthz.Allocations[0].SpendLimit.AmountOf("test-denom")
-				s.Require().True(sdkmath.NewInt(100).Equal(remainder))
+				suite.Require().True(sdkmath.NewInt(100).Equal(remainder))
 
 				remainder = updatedTransferAuthz.Allocations[0].SpendLimit.AmountOf("test-denom2")
-				s.Require().True(sdkmath.NewInt(100).Equal(remainder))
+				suite.Require().True(sdkmath.NewInt(100).Equal(remainder))
 			},
 		},
 		{
@@ -188,7 +209,7 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				msgTransfer.SourceChannel = "channel-9"
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().Error(err)
+				suite.Require().Error(err)
 			},
 		},
 		{
@@ -197,81 +218,81 @@ func (s *TypesTestSuite) TestTransferAuthorizationAccept() {
 				msgTransfer.Token = sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(1000))
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().Error(err)
+				suite.Require().Error(err)
 			},
 		},
 		{
 			"receiver address not permitted via allow list",
 			func() {
-				msgTransfer.Receiver = s.chainB.SenderAccount.GetAddress().String()
+				msgTransfer.Receiver = suite.chainB.SenderAccount.GetAddress().String()
 			},
 			func(res authz.AcceptResponse, err error) {
-				s.Require().Error(err)
+				suite.Require().Error(err)
 			},
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			s.SetupTest()
+		tc := tc
 
-			path := ibctesting.NewTransferPath(s.chainA, s.chainB)
-			path.Setup()
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
+
+			path := NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
 
 			transferAuthz = types.TransferAuthorization{
 				Allocations: []types.Allocation{
 					{
 						SourcePort:    path.EndpointA.ChannelConfig.PortID,
 						SourceChannel: path.EndpointA.ChannelID,
-						SpendLimit:    sdk.NewCoins(ibctesting.TestCoin),
+						SpendLimit:    ibctesting.TestCoins,
 						AllowList:     []string{ibctesting.TestAccAddress},
 					},
 				},
 			}
 
-			msgTransfer = types.NewMsgTransfer(
-				path.EndpointA.ChannelConfig.PortID,
-				path.EndpointA.ChannelID,
-				ibctesting.TestCoin,
-				s.chainA.SenderAccount.GetAddress().String(),
-				ibctesting.TestAccAddress,
-				s.chainB.GetTimeoutHeight(),
-				0,
-				"",
-			)
+			msgTransfer = types.MsgTransfer{
+				SourcePort:    path.EndpointA.ChannelConfig.PortID,
+				SourceChannel: path.EndpointA.ChannelID,
+				Token:         ibctesting.TestCoin,
+				Sender:        suite.chainA.SenderAccount.GetAddress().String(),
+				Receiver:      ibctesting.TestAccAddress,
+				TimeoutHeight: suite.chainB.GetTimeoutHeight(),
+			}
 
 			tc.malleate()
 
-			res, err := transferAuthz.Accept(s.chainA.GetContext(), msgTransfer)
+			res, err := transferAuthz.Accept(suite.chainA.GetContext(), &msgTransfer)
 			tc.assertResult(res, err)
 		})
 	}
 }
 
-func (s *TypesTestSuite) TestTransferAuthorizationMsgTypeURL() {
+func (suite *TypesTestSuite) TestTransferAuthorizationMsgTypeURL() {
 	var transferAuthz types.TransferAuthorization
-	s.Require().Equal(sdk.MsgTypeURL(&types.MsgTransfer{}), transferAuthz.MsgTypeURL(), "invalid type url for transfer authorization")
+	suite.Require().Equal(sdk.MsgTypeURL(&types.MsgTransfer{}), transferAuthz.MsgTypeURL(), "invalid type url for transfer authorization")
 }
 
-func (s *TypesTestSuite) TestTransferAuthorizationValidateBasic() {
+func (suite *TypesTestSuite) TestTransferAuthorizationValidateBasic() {
 	var transferAuthz types.TransferAuthorization
 
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {},
-			nil,
+			true,
 		},
 		{
 			"success: empty allow list",
 			func() {
 				transferAuthz.Allocations[0].AllowList = []string{}
 			},
-			nil,
+			true,
 		},
 		{
 			"success: with multiple allocations",
@@ -279,101 +300,103 @@ func (s *TypesTestSuite) TestTransferAuthorizationValidateBasic() {
 				allocation := types.Allocation{
 					SourcePort:    types.PortID,
 					SourceChannel: "channel-1",
-					SpendLimit:    sdk.NewCoins(ibctesting.TestCoin),
+					SpendLimit:    sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))),
 					AllowList:     []string{},
 				}
 
 				transferAuthz.Allocations = append(transferAuthz.Allocations, allocation)
 			},
-			nil,
+			true,
 		},
 		{
 			"success: with unlimited spend limit of max uint256",
 			func() {
 				transferAuthz.Allocations[0].SpendLimit = sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, types.UnboundedSpendLimit()))
 			},
-			nil,
+			true,
 		},
 		{
 			"success: wildcard allowed packet data",
 			func() {
 				transferAuthz.Allocations[0].AllowedPacketData = []string{"*"}
 			},
-			nil,
+			true,
 		},
 		{
 			"empty allocations",
 			func() {
 				transferAuthz = types.TransferAuthorization{Allocations: []types.Allocation{}}
 			},
-			types.ErrInvalidAuthorization,
+			false,
 		},
 		{
 			"nil allocations",
 			func() {
 				transferAuthz = types.TransferAuthorization{}
 			},
-			types.ErrInvalidAuthorization,
+			false,
 		},
 		{
 			"nil spend limit coins",
 			func() {
 				transferAuthz.Allocations[0].SpendLimit = nil
 			},
-			ibcerrors.ErrInvalidCoins,
+			false,
 		},
 		{
 			"invalid spend limit coins",
 			func() {
 				transferAuthz.Allocations[0].SpendLimit = sdk.Coins{sdk.Coin{Denom: ""}}
 			},
-			ibcerrors.ErrInvalidCoins,
+			false,
 		},
 		{
 			"duplicate entry in allow list",
 			func() {
 				transferAuthz.Allocations[0].AllowList = []string{ibctesting.TestAccAddress, ibctesting.TestAccAddress}
 			},
-			types.ErrInvalidAuthorization,
+			false,
 		},
 		{
 			"invalid port identifier",
 			func() {
 				transferAuthz.Allocations[0].SourcePort = ""
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"invalid channel identifier",
 			func() {
 				transferAuthz.Allocations[0].SourceChannel = ""
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
-			"duplicate channel ID",
-			func() {
+			name: "duplicate channel ID",
+			malleate: func() {
 				allocation := types.Allocation{
 					SourcePort:    mock.PortID,
 					SourceChannel: transferAuthz.Allocations[0].SourceChannel,
-					SpendLimit:    sdk.NewCoins(ibctesting.TestCoin),
+					SpendLimit:    sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))),
 					AllowList:     []string{ibctesting.TestAccAddress},
 				}
 
 				transferAuthz.Allocations = append(transferAuthz.Allocations, allocation)
 			},
-			channeltypes.ErrInvalidChannel,
+			expPass: false,
 		},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.name, func() {
+		tc := tc
+
+		suite.Run(tc.name, func() {
 			transferAuthz = types.TransferAuthorization{
 				Allocations: []types.Allocation{
 					{
 						SourcePort:    mock.PortID,
 						SourceChannel: ibctesting.FirstChannelID,
-						SpendLimit:    sdk.NewCoins(ibctesting.TestCoin),
+						SpendLimit:    sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))),
 						AllowList:     []string{ibctesting.TestAccAddress},
 					},
 				},
@@ -383,10 +406,10 @@ func (s *TypesTestSuite) TestTransferAuthorizationValidateBasic() {
 
 			err := transferAuthz.ValidateBasic()
 
-			if tc.expErr == nil {
-				s.Require().NoError(err)
+			if tc.expPass {
+				suite.Require().NoError(err)
 			} else {
-				s.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}

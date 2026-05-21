@@ -10,13 +10,11 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/address"
 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
 
-	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	cmtproto "github.com/cometbft/cometbft/api/cometbft/types/v1"
 
-	controllerkeeper "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/controller/keeper"
-	controllertypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/controller/types"
-	hostkeeper "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/host/keeper"
-	hosttypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/host/types"
-	"github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/simulation"
+	controllertypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/types"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/host/types"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/simulation"
 )
 
 func TestProposalMsgs(t *testing.T) {
@@ -27,75 +25,32 @@ func TestProposalMsgs(t *testing.T) {
 	ctx := sdk.NewContext(nil, cmtproto.Header{}, true, nil)
 	accounts := simtypes.RandomAccounts(r, 3)
 
-	tests := []struct {
-		name       string
-		controller *controllerkeeper.Keeper
-		host       *hostkeeper.Keeper
-		expMsgs    []sdk.Msg
-	}{
-		{
-			name:       "host and controller keepers are both enabled",
-			controller: &controllerkeeper.Keeper{},
-			host:       &hostkeeper.Keeper{},
-			expMsgs: []sdk.Msg{
-				hosttypes.NewMsgUpdateParams(
-					sdk.AccAddress(address.Module("gov")).String(),
-					hosttypes.NewParams(false, []string{hosttypes.AllowAllHostMsgs}),
-				),
-				controllertypes.NewMsgUpdateParams(
-					sdk.AccAddress(address.Module("gov")).String(),
-					controllertypes.NewParams(false),
-				),
-			},
-		},
-		{
-			name:       "host and controller keepers are not enabled",
-			controller: nil,
-			host:       nil,
-		},
-		{
-			name:       "only controller keeper is enabled",
-			controller: &controllerkeeper.Keeper{},
-			expMsgs: []sdk.Msg{
-				controllertypes.NewMsgUpdateParams(
-					sdk.AccAddress(address.Module("gov")).String(),
-					controllertypes.NewParams(false),
-				),
-			},
-		},
-		{
-			name: "only host keeper is enabled",
-			host: &hostkeeper.Keeper{},
-			expMsgs: []sdk.Msg{
-				hosttypes.NewMsgUpdateParams(
-					sdk.AccAddress(address.Module("gov")).String(),
-					hosttypes.NewParams(false, []string{hosttypes.AllowAllHostMsgs}),
-				),
-			},
-		},
-	}
+	// execute ProposalMsgs function
+	weightedProposalMsgs := simulation.ProposalMsgs()
+	require.Equal(t, 2, len(weightedProposalMsgs))
+	w0 := weightedProposalMsgs[0]
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			// execute ProposalMsgs function
-			weightedProposalMsgs := simulation.ProposalMsgs(tc.controller, tc.host)
-			require.Len(t, weightedProposalMsgs, len(tc.expMsgs))
+	// tests w0 interface:
+	require.Equal(t, simulation.OpWeightMsgUpdateParams, w0.AppParamsKey())
+	require.Equal(t, simulation.DefaultWeightMsgUpdateParams, w0.DefaultWeight())
 
-			for idx, weightedMsg := range weightedProposalMsgs {
-				// tests weighted interface:
-				require.Equal(t, simulation.OpWeightMsgUpdateParams, weightedMsg.AppParamsKey())
-				require.Equal(t, simulation.DefaultWeightMsgUpdateParams, weightedMsg.DefaultWeight())
+	msg := w0.MsgSimulatorFn()(r, ctx, accounts)
+	msgUpdateHostParams, ok := msg.(*types.MsgUpdateParams)
+	require.True(t, ok)
 
-				msg := weightedMsg.MsgSimulatorFn()(r, ctx, accounts)
+	require.Equal(t, sdk.AccAddress(address.Module("gov")).String(), msgUpdateHostParams.Signer)
+	require.Equal(t, msgUpdateHostParams.Params.HostEnabled, false)
 
-				if msgUpdateHostParams, ok := msg.(*hosttypes.MsgUpdateParams); ok {
-					require.Equal(t, tc.expMsgs[idx], msgUpdateHostParams)
-				} else {
-					msgUpdateControllerParams, ok := msg.(*controllertypes.MsgUpdateParams)
-					require.True(t, ok)
-					require.Equal(t, tc.expMsgs[idx], msgUpdateControllerParams)
-				}
-			}
-		})
-	}
+	w1 := weightedProposalMsgs[1]
+
+	// tests w1 interface:
+	require.Equal(t, simulation.OpWeightMsgUpdateParams, w1.AppParamsKey())
+	require.Equal(t, simulation.DefaultWeightMsgUpdateParams, w1.DefaultWeight())
+
+	msg1 := w1.MsgSimulatorFn()(r, ctx, accounts)
+	msgUpdateControllerParams, ok := msg1.(*controllertypes.MsgUpdateParams)
+	require.True(t, ok)
+
+	require.Equal(t, sdk.AccAddress(address.Module("gov")).String(), msgUpdateControllerParams.Signer)
+	require.Equal(t, msgUpdateControllerParams.Params.ControllerEnabled, false)
 }

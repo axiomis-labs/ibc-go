@@ -3,20 +3,22 @@ package types_test
 import (
 	"fmt"
 
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+	"github.com/stretchr/testify/require"
 
-	"github.com/cometbft/cometbft/proto/tendermint/crypto"
+	storetypes "cosmossdk.io/store/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types"
+	crypto "github.com/cometbft/cometbft/api/cometbft/crypto/v1"
+
+	"github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
 )
 
-func (s *MerkleTestSuite) TestConvertProofs() {
-	s.kvStore.Set([]byte("MYKEY"), []byte("MYVALUE"))
-	cid := s.store.Commit()
+func (suite *MerkleTestSuite) TestConvertProofs() {
+	suite.iavlStore.Set([]byte("MYKEY"), []byte("MYVALUE"))
+	cid := suite.store.Commit()
 
 	root := types.NewMerkleRoot(cid.Hash)
-	existsPath := types.NewMerklePath([]byte(s.storeKey.Name()), []byte("MYKEY"))
-	nonexistPath := types.NewMerklePath([]byte(s.storeKey.Name()), []byte("NOTMYKEY"))
+	existsPath := types.NewMerklePath(suite.storeKey.Name(), "MYKEY")
+	nonexistPath := types.NewMerklePath(suite.storeKey.Name(), "NOTMYKEY")
 	value := []byte("MYVALUE")
 
 	var proofOps *crypto.ProofOps
@@ -24,79 +26,80 @@ func (s *MerkleTestSuite) TestConvertProofs() {
 		name      string
 		malleate  func()
 		keyExists bool
-		expErr    error
+		expPass   bool
 	}{
 		{
 			"success for ExistenceProof",
 			func() {
-				res, err := s.store.Query(&storetypes.RequestQuery{
-					Path:  fmt.Sprintf("/%s/key", s.storeKey.Name()), // required path to get key/value+proof
+				res, err := suite.store.Query(&storetypes.RequestQuery{
+					Path:  fmt.Sprintf("/%s/key", suite.storeKey.Name()), // required path to get key/value+proof
 					Data:  []byte("MYKEY"),
 					Prove: true,
 				})
-				s.Require().NoError(err)
-				s.Require().NotNil(res.ProofOps)
+				require.NoError(suite.T(), err)
+				require.NotNil(suite.T(), res.ProofOps)
 
 				proofOps = res.ProofOps
 			},
-			true, nil,
+			true, true,
 		},
 		{
 			"success for NonexistenceProof",
 			func() {
-				res, err := s.store.Query(&storetypes.RequestQuery{
-					Path:  fmt.Sprintf("/%s/key", s.storeKey.Name()),
+				res, err := suite.store.Query(&storetypes.RequestQuery{
+					Path:  fmt.Sprintf("/%s/key", suite.storeKey.Name()), // required path to get key/value+proof
 					Data:  []byte("NOTMYKEY"),
 					Prove: true,
 				})
-				s.Require().NoError(err)
-				s.Require().NotNil(res.ProofOps)
+				require.NoError(suite.T(), err)
+				require.NotNil(suite.T(), res.ProofOps)
 
 				proofOps = res.ProofOps
 			},
-			false, nil,
+			false, true,
 		},
 		{
 			"nil proofOps",
 			func() {
 				proofOps = nil
 			},
-			true, types.ErrInvalidMerkleProof,
+			true, false,
 		},
 		{
 			"proof op data is nil",
 			func() {
-				res, err := s.store.Query(&storetypes.RequestQuery{
-					Path:  fmt.Sprintf("/%s/key", s.storeKey.Name()), // required path to get key/value+proof
+				res, err := suite.store.Query(&storetypes.RequestQuery{
+					Path:  fmt.Sprintf("/%s/key", suite.storeKey.Name()), // required path to get key/value+proof
 					Data:  []byte("MYKEY"),
 					Prove: true,
 				})
-				s.Require().NoError(err)
-				s.Require().NotNil(s.T(), res.ProofOps)
+				require.NoError(suite.T(), err)
+				require.NotNil(suite.T(), res.ProofOps)
 
 				proofOps = res.ProofOps
 				proofOps.Ops[0].Data = nil
 			},
-			true, types.ErrInvalidMerkleProof,
+			true, false,
 		},
 	}
 
 	for _, tc := range testcases {
+		tc := tc
+
 		tc.malleate()
 
 		proof, err := types.ConvertProofs(proofOps)
-		if tc.expErr == nil {
-			s.Require().NoError(err, "ConvertProofs unexpectedly returned error for case: %s", tc.name)
+		if tc.expPass {
+			suite.Require().NoError(err, "ConvertProofs unexpectedly returned error for case: %s", tc.name)
 			if tc.keyExists {
 				err := proof.VerifyMembership(types.GetSDKSpecs(), &root, existsPath, value)
-				s.Require().NoError(err, "converted proof failed to verify membership for case: %s", tc.name)
+				suite.Require().NoError(err, "converted proof failed to verify membership for case: %s", tc.name)
 			} else {
 				err := proof.VerifyNonMembership(types.GetSDKSpecs(), &root, nonexistPath)
-				s.Require().NoError(err, "converted proof failed to verify non-membership for case: %s", tc.name)
+				suite.Require().NoError(err, "converted proof failed to verify membership for case: %s", tc.name)
 			}
 		} else {
-			s.Require().Error(err, "ConvertProofs passed on invalid case for case: %s", tc.name)
-			s.Require().ErrorIs(err, tc.expErr, "unexpected error returned for case: %s", tc.name)
+			suite.Require().Error(err, "ConvertProofs passed on invalid case for case: %s", tc.name)
 		}
 	}
 }

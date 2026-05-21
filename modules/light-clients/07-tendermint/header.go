@@ -6,11 +6,11 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 
-	cmttypes "github.com/cometbft/cometbft/types"
+	tmtypes "github.com/cometbft/cometbft/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types"
-	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 var _ exported.ClientMessage = (*Header)(nil)
@@ -55,7 +55,7 @@ func (h Header) ValidateBasic() error {
 	if h.Header == nil {
 		return errorsmod.Wrap(clienttypes.ErrInvalidHeader, "tendermint header cannot be nil")
 	}
-	tmSignedHeader, err := cmttypes.SignedHeaderFromProto(h.SignedHeader)
+	tmSignedHeader, err := tmtypes.SignedHeaderFromProto(h.SignedHeader)
 	if err != nil {
 		return errorsmod.Wrap(err, "header is not a tendermint header")
 	}
@@ -72,7 +72,7 @@ func (h Header) ValidateBasic() error {
 	if h.ValidatorSet == nil {
 		return errorsmod.Wrap(clienttypes.ErrInvalidHeader, "validator set is nil")
 	}
-	tmValset, err := cmttypes.ValidatorSetFromProto(h.ValidatorSet)
+	tmValset, err := tmtypes.ValidatorSetFromProto(h.ValidatorSet)
 	if err != nil {
 		return errorsmod.Wrap(err, "validator set is not tendermint validator set")
 	}

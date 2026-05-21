@@ -7,53 +7,56 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 )
 
-func (s *KeeperTestSuite) TestGenesis() {
-	getHop := func(index uint) types.Hop {
-		return types.NewHop("transfer", fmt.Sprintf("channelToChain%d", index))
+func (suite *KeeperTestSuite) TestGenesis() {
+	getTrace := func(index uint) string {
+		return fmt.Sprintf("transfer/channelToChain%d", index)
 	}
 
 	var (
-		denoms                types.Denoms
+		denomTraces           types.Traces
 		escrows               sdk.Coins
-		traceAndEscrowAmounts = []struct {
-			trace  []types.Hop
+		pathsAndEscrowAmounts = []struct {
+			path   string
 			escrow string
 		}{
-			{[]types.Hop{getHop(0)}, "10"},
-			{[]types.Hop{getHop(1), getHop(0)}, "100000"},
-			{[]types.Hop{getHop(2), getHop(1), getHop(0)}, "10000000000"},
-			{[]types.Hop{getHop(3), getHop(2), getHop(1), getHop(0)}, "1000000000000000"},
-			{[]types.Hop{getHop(4), getHop(3), getHop(2), getHop(1), getHop(0)}, "100000000000000000000"},
+			{getTrace(0), "10"},
+			{fmt.Sprintf("%s/%s", getTrace(1), getTrace(0)), "100000"},
+			{fmt.Sprintf("%s/%s/%s", getTrace(2), getTrace(1), getTrace(0)), "10000000000"},
+			{fmt.Sprintf("%s/%s/%s/%s", getTrace(3), getTrace(2), getTrace(1), getTrace(0)), "1000000000000000"},
+			{fmt.Sprintf("%s/%s/%s/%s/%s", getTrace(4), getTrace(3), getTrace(2), getTrace(1), getTrace(0)), "100000000000000000000"},
 		}
 	)
 
-	for _, traceAndEscrowAmount := range traceAndEscrowAmounts {
-		denom := types.NewDenom("uatom", traceAndEscrowAmount.trace...)
-		denoms = append(denoms, denom)
-		s.chainA.GetSimApp().TransferKeeper.SetDenom(s.chainA.GetContext(), denom)
+	for _, pathAndEscrowAmount := range pathsAndEscrowAmounts {
+		denomTrace := types.DenomTrace{
+			BaseDenom: "uatom",
+			Path:      pathAndEscrowAmount.path,
+		}
+		denomTraces = append(types.Traces{denomTrace}, denomTraces...)
+		suite.chainA.GetSimApp().TransferKeeper.SetDenomTrace(suite.chainA.GetContext(), denomTrace)
 
-		amount, ok := sdkmath.NewIntFromString(traceAndEscrowAmount.escrow)
-		s.Require().True(ok)
-		escrow := sdk.NewCoin(denom.IBCDenom(), amount)
-		escrows = append(escrows, escrow)
-		s.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(s.chainA.GetContext(), escrow)
+		denom := denomTrace.IBCDenom()
+		amount, ok := sdkmath.NewIntFromString(pathAndEscrowAmount.escrow)
+		suite.Require().True(ok)
+		escrows = append(sdk.NewCoins(sdk.NewCoin(denom, amount)), escrows...)
+		suite.chainA.GetSimApp().TransferKeeper.SetTotalEscrowForDenom(suite.chainA.GetContext(), sdk.NewCoin(denom, amount))
 	}
 
-	genesis := s.chainA.GetSimApp().TransferKeeper.ExportGenesis(s.chainA.GetContext())
+	genesis := suite.chainA.GetSimApp().TransferKeeper.ExportGenesis(suite.chainA.GetContext())
 
-	s.Require().Equal(types.PortID, genesis.PortId)
-	s.Require().Equal(denoms.Sort(), genesis.Denoms)
-	s.Require().Equal(escrows.Sort(), genesis.TotalEscrowed)
+	suite.Require().Equal(types.PortID, genesis.PortId)
+	suite.Require().Equal(denomTraces.Sort(), genesis.DenomTraces)
+	suite.Require().Equal(escrows.Sort(), genesis.TotalEscrowed)
 
-	s.Require().NotPanics(func() {
-		s.chainA.GetSimApp().TransferKeeper.InitGenesis(s.chainA.GetContext(), *genesis)
+	suite.Require().NotPanics(func() {
+		suite.chainA.GetSimApp().TransferKeeper.InitGenesis(suite.chainA.GetContext(), *genesis)
 	})
 
-	for _, denom := range denoms {
-		_, found := s.chainA.GetSimApp().BankKeeper.GetDenomMetaData(s.chainA.GetContext(), denom.IBCDenom())
-		s.Require().True(found)
+	for _, denomTrace := range denomTraces {
+		_, found := suite.chainA.GetSimApp().BankKeeper.GetDenomMetaData(suite.chainA.GetContext(), denomTrace.IBCDenom())
+		suite.Require().True(found)
 	}
 }

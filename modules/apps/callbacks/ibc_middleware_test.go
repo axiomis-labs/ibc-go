@@ -1,29 +1,26 @@
 package ibccallbacks_test
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
+	storetypes "cosmossdk.io/store/types"
 
-	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	icacontrollertypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/controller/types"
-	ibccallbacks "github.com/cosmos/ibc-go/v11/modules/apps/callbacks"
-	"github.com/cosmos/ibc-go/v11/modules/apps/callbacks/internal"
-	"github.com/cosmos/ibc-go/v11/modules/apps/callbacks/testing/simapp"
-	"github.com/cosmos/ibc-go/v11/modules/apps/callbacks/types"
-	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	channelkeeper "github.com/cosmos/ibc-go/v11/modules/core/04-channel/keeper"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
-	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
-	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
-	ibcmock "github.com/cosmos/ibc-go/v11/testing/mock"
+	ibccallbacks "github.com/cosmos/ibc-go/modules/apps/callbacks"
+	"github.com/cosmos/ibc-go/modules/apps/callbacks/testing/simapp"
+	"github.com/cosmos/ibc-go/modules/apps/callbacks/types"
+	icacontrollertypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/types"
+	transfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	channelkeeper "github.com/cosmos/ibc-go/v8/modules/core/04-channel/keeper"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
+	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	ibcmock "github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 func (s *CallbacksTestSuite) TestNewIBCMiddleware() {
@@ -35,29 +32,45 @@ func (s *CallbacksTestSuite) TestNewIBCMiddleware() {
 		{
 			"success",
 			func() {
-				_ = ibccallbacks.NewIBCMiddleware(simapp.ContractKeeper{}, maxCallbackGas)
+				_ = ibccallbacks.NewIBCMiddleware(ibcmock.IBCModule{}, channelkeeper.Keeper{}, simapp.ContractKeeper{}, maxCallbackGas)
 			},
 			nil,
 		},
 		{
+			"panics with nil underlying app",
+			func() {
+				_ = ibccallbacks.NewIBCMiddleware(nil, channelkeeper.Keeper{}, simapp.ContractKeeper{}, maxCallbackGas)
+			},
+			fmt.Errorf("underlying application does not implement %T", (*types.CallbacksCompatibleModule)(nil)),
+		},
+		{
 			"panics with nil contract keeper",
 			func() {
-				_ = ibccallbacks.NewIBCMiddleware(nil, maxCallbackGas)
+				_ = ibccallbacks.NewIBCMiddleware(ibcmock.IBCModule{}, channelkeeper.Keeper{}, nil, maxCallbackGas)
 			},
-			errors.New("contract keeper cannot be nil"),
+			fmt.Errorf("contract keeper cannot be nil"),
+		},
+		{
+			"panics with nil ics4Wrapper",
+			func() {
+				_ = ibccallbacks.NewIBCMiddleware(ibcmock.IBCModule{}, nil, simapp.ContractKeeper{}, maxCallbackGas)
+			},
+			fmt.Errorf("ICS4Wrapper cannot be nil"),
 		},
 		{
 			"panics with zero maxCallbackGas",
 			func() {
-				_ = ibccallbacks.NewIBCMiddleware(simapp.ContractKeeper{}, uint64(0))
+				_ = ibccallbacks.NewIBCMiddleware(ibcmock.IBCModule{}, channelkeeper.Keeper{}, simapp.ContractKeeper{}, uint64(0))
 			},
-			errors.New("maxCallbackGas cannot be zero"),
+			fmt.Errorf("maxCallbackGas cannot be zero"),
 		},
 	}
 
 	for _, tc := range testCases {
+		tc := tc
 		s.Run(tc.name, func() {
-			if tc.expError == nil {
+			expPass := tc.expError == nil
+			if expPass {
 				s.Require().NotPanics(tc.instantiateFn, "unexpected panic: NewIBCMiddleware")
 			} else {
 				s.Require().PanicsWithError(tc.expError.Error(), tc.instantiateFn, "expected panic with error: ", tc.expError.Error())
@@ -66,48 +79,27 @@ func (s *CallbacksTestSuite) TestNewIBCMiddleware() {
 	}
 }
 
-func (s *CallbacksTestSuite) TestSetICS4Wrapper() {
+func (s *CallbacksTestSuite) TestWithICS4Wrapper() {
 	s.setupChains()
 
 	cbsMiddleware := ibccallbacks.IBCMiddleware{}
 	s.Require().Nil(cbsMiddleware.GetICS4Wrapper())
 
-	s.Require().Panics(func() {
-		cbsMiddleware.SetICS4Wrapper(nil)
-	}, "expected panic when setting nil ICS4Wrapper")
-
-	cbsMiddleware.SetICS4Wrapper(s.chainA.App.GetIBCKeeper().ChannelKeeper)
+	cbsMiddleware.WithICS4Wrapper(s.chainA.App.GetIBCKeeper().ChannelKeeper)
 	ics4Wrapper := cbsMiddleware.GetICS4Wrapper()
 
-	s.Require().IsType((*channelkeeper.Keeper)(nil), ics4Wrapper)
-}
-
-func (s *CallbacksTestSuite) TestSetUnderlyingApplication() {
-	s.setupChains()
-
-	cbsMiddleware := ibccallbacks.IBCMiddleware{}
-
-	s.Require().Panics(func() {
-		cbsMiddleware.SetUnderlyingApplication(nil)
-	}, "expected panic when setting nil underlying application")
-
-	cbsMiddleware.SetUnderlyingApplication(&ibcmock.IBCModule{})
-
-	s.Require().Panics(func() {
-		cbsMiddleware.SetUnderlyingApplication(&ibcmock.IBCModule{})
-	}, "expected panic when setting underlying application a second time")
+	s.Require().IsType(channelkeeper.Keeper{}, ics4Wrapper)
 }
 
 func (s *CallbacksTestSuite) TestSendPacket() {
 	var packetData transfertypes.FungibleTokenPacketData
-	var callbackExecuted bool
 
 	testCases := []struct {
 		name         string
 		malleate     func()
 		callbackType types.CallbackType
 		expPanic     bool
-		expValue     any
+		expValue     interface{}
 	}{
 		{
 			"success",
@@ -117,24 +109,14 @@ func (s *CallbacksTestSuite) TestSendPacket() {
 			nil,
 		},
 		{
-			"success: callback data doesn't exist",
-			func() {
-				//nolint:goconst
-				packetData.Memo = ""
-			},
-			"none", // nonexistent callback data should result in no callback execution
-			false,
-			nil,
-		},
-		{
-			"failure: callback data is not valid",
+			"success: no-op on callback data is not valid",
 			func() {
 				//nolint:goconst
 				packetData.Memo = `{"src_callback": {"address": ""}}`
 			},
 			"none", // improperly formatted callback data should result in no callback execution
 			false,
-			types.ErrInvalidCallbackData,
+			nil,
 		},
 		{
 			"failure: ics4Wrapper SendPacket call fails",
@@ -172,62 +154,23 @@ func (s *CallbacksTestSuite) TestSendPacket() {
 			false,
 			errorsmod.Wrapf(types.ErrCallbackOutOfGas, "ibc %s callback out of gas", types.CallbackTypeSendPacket),
 		},
-		{
-			"failure: callback address invalid",
-			func() {
-				packetData.Memo = fmt.Sprintf(`{"src_callback": {"address":%d}}`, 50)
-				callbackExecuted = false // callback should not be executed
-			},
-			types.CallbackTypeSendPacket,
-			false,
-			types.ErrInvalidCallbackData,
-		},
-		{
-			"failure: callback gas limit invalid",
-			func() {
-				packetData.Memo = fmt.Sprintf(`{"src_callback": {"address":"%s", "gas_limit":%d}}`, simapp.SuccessContract, 50)
-				callbackExecuted = false // callback should not be executed
-			},
-			types.CallbackTypeSendPacket,
-			false,
-			types.ErrInvalidCallbackData,
-		},
-		{
-			"failure: callback calldata invalid",
-			func() {
-				packetData.Memo = fmt.Sprintf(`{"src_callback": {"address":"%s", "gas_limit":"%d", "calldata":%d}}`, simapp.SuccessContract, 50, 50)
-				callbackExecuted = false // callback should not be executed
-			},
-			types.CallbackTypeSendPacket,
-			false,
-			types.ErrInvalidCallbackData,
-		},
-		{
-			"failure: callback calldata hex invalid",
-			func() {
-				packetData.Memo = fmt.Sprintf(`{"src_callback": {"address":"%s", "gas_limit":"%d", "calldata":"%s"}}`, simapp.SuccessContract, 50, "calldata")
-				callbackExecuted = false // callback should not be executed
-			},
-			types.CallbackTypeSendPacket,
-			false,
-			types.ErrInvalidCallbackData,
-		},
 	}
 
 	for _, tc := range testCases {
+		tc := tc
 		s.Run(tc.name, func() {
 			s.SetupTransferTest()
 
-			transferICS4Wrapper := GetSimApp(s.chainA).TransferKeeper.GetICS4Wrapper()
+			// callbacks module is routed as top level middleware
+			transferStack, ok := s.chainA.App.GetIBCKeeper().Router.GetRoute(transfertypes.ModuleName)
+			s.Require().True(ok)
 
 			packetData = transfertypes.NewFungibleTokenPacketData(
-				ibctesting.TestCoin.Denom,
-				ibctesting.TestCoin.Amount.String(),
-				ibctesting.TestAccAddress,
-				ibctesting.TestAccAddress,
-				fmt.Sprintf(`{"src_callback": {"address": "%s"}}`, simapp.SuccessContract),
+				ibctesting.TestCoin.GetDenom(), ibctesting.TestCoin.Amount.String(), ibctesting.TestAccAddress,
+				ibctesting.TestAccAddress, fmt.Sprintf(`{"src_callback": {"address": "%s"}}`, simapp.SuccessContract),
 			)
-			callbackExecuted = true
+
+			chanCap := s.path.EndpointA.Chain.GetChannelCapability(s.path.EndpointA.ChannelConfig.PortID, s.path.EndpointA.ChannelID)
 
 			tc.malleate()
 
@@ -239,18 +182,18 @@ func (s *CallbacksTestSuite) TestSendPacket() {
 				err error
 			)
 			sendPacket := func() {
-				seq, err = transferICS4Wrapper.SendPacket(ctx, s.path.EndpointA.ChannelConfig.PortID, s.path.EndpointA.ChannelID, s.chainB.GetTimeoutHeight(), 0, packetData.GetBytes())
+				seq, err = transferStack.(porttypes.ICS4Wrapper).SendPacket(ctx, chanCap, s.path.EndpointA.ChannelConfig.PortID, s.path.EndpointA.ChannelID, s.chainB.GetTimeoutHeight(), 0, packetData.GetBytes())
 			}
 
 			expPass := tc.expValue == nil
 			switch {
 			case expPass:
 				sendPacket()
-				s.Require().NoError(err)
+				s.Require().Nil(err)
 				s.Require().Equal(uint64(1), seq)
 
 				expEvent, exists := GetExpectedEvent(
-					ctx, transferICS4Wrapper.(porttypes.PacketDataUnmarshaler), gasLimit, packetData.GetBytes(),
+					transferStack.(porttypes.PacketDataUnmarshaler), gasLimit, packetData.GetBytes(), s.path.EndpointA.ChannelConfig.PortID,
 					s.path.EndpointA.ChannelConfig.PortID, s.path.EndpointA.ChannelID, seq, types.CallbackTypeSendPacket, nil,
 				)
 				if exists {
@@ -266,9 +209,7 @@ func (s *CallbacksTestSuite) TestSendPacket() {
 				s.Require().Equal(uint64(0), seq)
 			}
 
-			if callbackExecuted {
-				s.AssertHasExecutedExpectedCallback(tc.callbackType, expPass)
-			}
+			s.AssertHasExecutedExpectedCallback(tc.callbackType, expPass)
 		})
 	}
 }
@@ -289,7 +230,7 @@ func (s *CallbacksTestSuite) TestOnAcknowledgementPacket() {
 		userGasLimit uint64
 	)
 
-	panicError := errors.New("panic error")
+	panicError := fmt.Errorf("panic error")
 
 	testCases := []struct {
 		name      string
@@ -304,17 +245,7 @@ func (s *CallbacksTestSuite) TestOnAcknowledgementPacket() {
 			nil,
 		},
 		{
-			"success: callback data doesn't exist",
-			func() {
-				//nolint:goconst
-				packetData.Memo = ""
-				packet.Data = packetData.GetBytes()
-			},
-			noExecution,
-			nil,
-		},
-		{
-			"failure: underlying app OnAcknowledgePacket fails",
+			"failure: underlying app OnAcknolwedgePacket fails",
 			func() {
 				ack = []byte("invalid ack")
 			},
@@ -322,14 +253,14 @@ func (s *CallbacksTestSuite) TestOnAcknowledgementPacket() {
 			ibcerrors.ErrUnknownRequest,
 		},
 		{
-			"failure: no-op on callback data is not valid",
+			"success: no-op on callback data is not valid",
 			func() {
 				//nolint:goconst
 				packetData.Memo = `{"src_callback": {"address": ""}}`
 				packet.Data = packetData.GetBytes()
 			},
 			noExecution,
-			types.ErrInvalidCallbackData,
+			nil,
 		},
 		{
 			"failure: callback execution reach out of gas, but sufficient gas provided by relayer",
@@ -363,15 +294,13 @@ func (s *CallbacksTestSuite) TestOnAcknowledgementPacket() {
 	}
 
 	for _, tc := range testCases {
+		tc := tc
 		s.Run(tc.name, func() {
 			s.SetupTransferTest()
 
 			userGasLimit = 600000
 			packetData = transfertypes.NewFungibleTokenPacketData(
-				ibctesting.TestCoin.Denom,
-				ibctesting.TestCoin.Amount.String(),
-				ibctesting.TestAccAddress,
-				ibctesting.TestAccAddress,
+				ibctesting.TestCoin.GetDenom(), ibctesting.TestCoin.Amount.String(), ibctesting.TestAccAddress, ibctesting.TestAccAddress,
 				fmt.Sprintf(`{"src_callback": {"address":"%s", "gas_limit":"%d"}}`, simapp.SuccessContract, userGasLimit),
 			)
 
@@ -394,24 +323,28 @@ func (s *CallbacksTestSuite) TestOnAcknowledgementPacket() {
 			tc.malleate()
 
 			// callbacks module is routed as top level middleware
-			transferStack, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(transfertypes.ModuleName)
+			transferStack, ok := s.chainA.App.GetIBCKeeper().Router.GetRoute(transfertypes.ModuleName)
 			s.Require().True(ok)
 
 			onAcknowledgementPacket := func() error {
-				return transferStack.OnAcknowledgementPacket(ctx, s.path.EndpointA.GetChannel().Version, packet, ack, s.chainA.SenderAccount.GetAddress())
+				return transferStack.OnAcknowledgementPacket(ctx, packet, ack, s.chainA.SenderAccount.GetAddress())
 			}
 
-			switch {
-			case tc.expError == nil:
+			switch tc.expError {
+			case nil:
 				err := onAcknowledgementPacket()
-				s.Require().NoError(err)
-			case errors.Is(tc.expError, panicError):
-				s.Require().PanicsWithValue(storetypes.ErrorOutOfGas{Descriptor: fmt.Sprintf("ibc %s callback out of gas; commitGasLimit: %d", types.CallbackTypeAcknowledgementPacket, userGasLimit)}, func() {
+				s.Require().Nil(err)
+
+			case panicError:
+				s.Require().PanicsWithValue(storetypes.ErrorOutOfGas{
+					Descriptor: fmt.Sprintf("ibc %s callback out of gas; commitGasLimit: %d", types.CallbackTypeAcknowledgementPacket, userGasLimit),
+				}, func() {
 					_ = onAcknowledgementPacket()
 				})
+
 			default:
 				err := onAcknowledgementPacket()
-				s.Require().ErrorIs(err, tc.expError)
+				s.Require().ErrorIs(tc.expError, err)
 			}
 
 			sourceStatefulCounter := GetSimApp(s.chainA).MockContractKeeper.GetStateEntryCounter(s.chainA.GetContext())
@@ -419,7 +352,7 @@ func (s *CallbacksTestSuite) TestOnAcknowledgementPacket() {
 
 			switch tc.expResult {
 			case noExecution:
-				s.Require().Empty(sourceCounters)
+				s.Require().Len(sourceCounters, 0)
 				s.Require().Equal(uint8(0), sourceStatefulCounter)
 
 			case callbackFailed:
@@ -433,14 +366,11 @@ func (s *CallbacksTestSuite) TestOnAcknowledgementPacket() {
 				s.Require().Equal(uint8(1), sourceStatefulCounter)
 
 				expEvent, exists := GetExpectedEvent(
-					ctx, transferStack.(porttypes.PacketDataUnmarshaler), gasLimit, packet.Data,
+					transferStack.(porttypes.PacketDataUnmarshaler), gasLimit, packet.Data, packet.SourcePort,
 					packet.SourcePort, packet.SourceChannel, packet.Sequence, types.CallbackTypeAcknowledgementPacket, nil,
 				)
 				s.Require().True(exists)
 				s.Require().Contains(ctx.EventManager().Events().ToABCIEvents(), expEvent)
-
-			default:
-				s.T().Fatalf("unexpected expResult: %v", tc.expResult)
 			}
 		})
 	}
@@ -464,7 +394,7 @@ func (s *CallbacksTestSuite) TestOnTimeoutPacket() {
 		name      string
 		malleate  func()
 		expResult expResult
-		expValue  any
+		expValue  interface{}
 	}{
 		{
 			"success",
@@ -473,32 +403,22 @@ func (s *CallbacksTestSuite) TestOnTimeoutPacket() {
 			nil,
 		},
 		{
-			"success: callback data doesn't exist",
-			func() {
-				//nolint:goconst
-				packetData.Memo = ""
-				packet.Data = packetData.GetBytes()
-			},
-			noExecution,
-			nil,
-		},
-		{
 			"failure: underlying app OnTimeoutPacket fails",
 			func() {
 				packet.Data = []byte("invalid packet data")
 			},
 			noExecution,
-			ibcerrors.ErrInvalidType,
+			ibcerrors.ErrUnknownRequest,
 		},
 		{
-			"failure: no-op on callback data is not valid",
+			"success: no-op on callback data is not valid",
 			func() {
 				//nolint:goconst
 				packetData.Memo = `{"src_callback": {"address": ""}}`
 				packet.Data = packetData.GetBytes()
 			},
 			noExecution,
-			types.ErrInvalidCallbackData,
+			nil,
 		},
 		{
 			"failure: callback execution reach out of gas, but sufficient gas provided by relayer",
@@ -534,6 +454,7 @@ func (s *CallbacksTestSuite) TestOnTimeoutPacket() {
 	}
 
 	for _, tc := range testCases {
+		tc := tc
 		s.Run(tc.name, func() {
 			s.SetupTransferTest()
 
@@ -552,11 +473,11 @@ func (s *CallbacksTestSuite) TestOnTimeoutPacket() {
 			s.Require().NoError(err)
 			s.Require().NotNil(res)
 
-			packet, err = ibctesting.ParseV1PacketFromEvents(res.GetEvents())
+			packet, err = ibctesting.ParsePacketFromEvents(res.GetEvents())
 			s.Require().NoError(err)
 			s.Require().NotNil(packet)
 
-			err = json.Unmarshal(packet.Data, &packetData)
+			err = transfertypes.ModuleCdc.UnmarshalJSON(packet.Data, &packetData)
 			s.Require().NoError(err)
 
 			ctx = s.chainA.GetContext()
@@ -565,20 +486,20 @@ func (s *CallbacksTestSuite) TestOnTimeoutPacket() {
 			tc.malleate()
 
 			// callbacks module is routed as top level middleware
-			transferStack, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(transfertypes.ModuleName)
+			transferStack, ok := s.chainA.App.GetIBCKeeper().Router.GetRoute(transfertypes.ModuleName)
 			s.Require().True(ok)
 
 			onTimeoutPacket := func() error {
-				return transferStack.OnTimeoutPacket(ctx, s.path.EndpointA.GetChannel().Version, packet, s.chainA.SenderAccount.GetAddress())
+				return transferStack.OnTimeoutPacket(ctx, packet, s.chainA.SenderAccount.GetAddress())
 			}
 
 			switch expValue := tc.expValue.(type) {
 			case nil:
 				err := onTimeoutPacket()
-				s.Require().NoError(err)
+				s.Require().Nil(err)
 			case error:
 				err := onTimeoutPacket()
-				s.Require().ErrorIs(err, expValue)
+				s.Require().ErrorIs(expValue, err)
 			default:
 				s.Require().PanicsWithValue(tc.expValue, func() {
 					_ = onTimeoutPacket()
@@ -607,14 +528,11 @@ func (s *CallbacksTestSuite) TestOnTimeoutPacket() {
 				s.Require().Equal(uint8(2), sourceStatefulCounter)
 
 				expEvent, exists := GetExpectedEvent(
-					ctx, transferStack.(porttypes.PacketDataUnmarshaler), gasLimit, packet.Data,
+					transferStack.(porttypes.PacketDataUnmarshaler), gasLimit, packet.Data, packet.SourcePort,
 					packet.SourcePort, packet.SourceChannel, packet.Sequence, types.CallbackTypeTimeoutPacket, nil,
 				)
 				s.Require().True(exists)
 				s.Require().Contains(ctx.EventManager().Events().ToABCIEvents(), expEvent)
-
-			default:
-				s.T().Fatalf("unexpected expResult: %v", tc.expResult)
 			}
 		})
 	}
@@ -636,7 +554,7 @@ func (s *CallbacksTestSuite) TestOnRecvPacket() {
 	)
 
 	successAck := channeltypes.NewResultAcknowledgement([]byte{byte(1)})
-	panicAck := channeltypes.NewErrorAcknowledgement(errors.New("panic"))
+	panicAck := channeltypes.NewErrorAcknowledgement(fmt.Errorf("panic"))
 
 	testCases := []struct {
 		name      string
@@ -651,16 +569,6 @@ func (s *CallbacksTestSuite) TestOnRecvPacket() {
 			successAck,
 		},
 		{
-			"success: callback data doesn't exist",
-			func() {
-				//nolint:goconst
-				packetData.Memo = ""
-				packet.Data = packetData.GetBytes()
-			},
-			noExecution,
-			successAck,
-		},
-		{
 			"failure: underlying app OnRecvPacket fails",
 			func() {
 				packet.Data = []byte("invalid packet data")
@@ -669,14 +577,14 @@ func (s *CallbacksTestSuite) TestOnRecvPacket() {
 			channeltypes.NewErrorAcknowledgement(ibcerrors.ErrInvalidType),
 		},
 		{
-			"failure: callback data is not valid",
+			"success: no-op on callback data is not valid",
 			func() {
 				//nolint:goconst
 				packetData.Memo = `{"dest_callback": {"address": ""}}`
 				packet.Data = packetData.GetBytes()
 			},
 			noExecution,
-			channeltypes.NewErrorAcknowledgement(types.ErrInvalidCallbackData),
+			successAck,
 		},
 		{
 			"failure: callback execution reach out of gas, but sufficient gas provided by relayer",
@@ -710,16 +618,14 @@ func (s *CallbacksTestSuite) TestOnRecvPacket() {
 	}
 
 	for _, tc := range testCases {
+		tc := tc
 		s.Run(tc.name, func() {
 			s.SetupTransferTest()
 
 			// set user gas limit above panic level in mock contract keeper
 			userGasLimit = 600_000
 			packetData = transfertypes.NewFungibleTokenPacketData(
-				ibctesting.TestCoin.Denom,
-				ibctesting.TestCoin.Amount.String(),
-				ibctesting.TestAccAddress,
-				s.chainB.SenderAccount.GetAddress().String(),
+				ibctesting.TestCoin.GetDenom(), ibctesting.TestCoin.Amount.String(), ibctesting.TestAccAddress, s.chainB.SenderAccount.GetAddress().String(),
 				fmt.Sprintf(`{"dest_callback": {"address":"%s", "gas_limit":"%d"}}`, ibctesting.TestAccAddress, userGasLimit),
 			)
 
@@ -740,11 +646,11 @@ func (s *CallbacksTestSuite) TestOnRecvPacket() {
 			tc.malleate()
 
 			// callbacks module is routed as top level middleware
-			transferStack, ok := s.chainB.App.GetIBCKeeper().PortKeeper.Route(transfertypes.ModuleName)
+			transferStack, ok := s.chainB.App.GetIBCKeeper().Router.GetRoute(transfertypes.ModuleName)
 			s.Require().True(ok)
 
 			onRecvPacket := func() ibcexported.Acknowledgement {
-				return transferStack.OnRecvPacket(ctx, s.path.EndpointA.GetChannel().Version, packet, s.chainB.SenderAccount.GetAddress())
+				return transferStack.OnRecvPacket(ctx, packet, s.chainB.SenderAccount.GetAddress())
 			}
 
 			switch tc.expAck {
@@ -769,7 +675,7 @@ func (s *CallbacksTestSuite) TestOnRecvPacket() {
 
 			switch tc.expResult {
 			case noExecution:
-				s.Require().Empty(destCounters)
+				s.Require().Len(destCounters, 0)
 				s.Require().Equal(uint8(0), destStatefulCounter)
 
 			case callbackFailed:
@@ -783,14 +689,11 @@ func (s *CallbacksTestSuite) TestOnRecvPacket() {
 				s.Require().Equal(uint8(1), destStatefulCounter)
 
 				expEvent, exists := GetExpectedEvent(
-					ctx, transferStack.(porttypes.PacketDataUnmarshaler), gasLimit, packet.Data,
+					transferStack.(porttypes.PacketDataUnmarshaler), gasLimit, packet.Data, packet.SourcePort,
 					packet.DestinationPort, packet.DestinationChannel, packet.Sequence, types.CallbackTypeReceivePacket, nil,
 				)
 				s.Require().True(exists)
 				s.Require().Contains(ctx.EventManager().Events().ToABCIEvents(), expEvent)
-
-			default:
-				s.T().Fatalf("unexpected expResult: %v", tc.expResult)
 			}
 		})
 	}
@@ -821,23 +724,13 @@ func (s *CallbacksTestSuite) TestWriteAcknowledgement() {
 			nil,
 		},
 		{
-			"success: callback data doesn't exist",
-			func() {
-				//nolint:goconst
-				packetData.Memo = ""
-				packet.Data = packetData.GetBytes()
-			},
-			"none", // nonexistent callback data should result in no callback execution
-			nil,
-		},
-		{
-			"failure: callback data is not valid",
+			"success: no-op on callback data is not valid",
 			func() {
 				packetData.Memo = `{"dest_callback": {"address": ""}}`
 				packet.Data = packetData.GetBytes()
 			},
 			"none", // improperly formatted callback data should result in no callback execution
-			types.ErrInvalidCallbackData,
+			nil,
 		},
 		{
 			"failure: ics4Wrapper WriteAcknowledgement call fails",
@@ -850,15 +743,13 @@ func (s *CallbacksTestSuite) TestWriteAcknowledgement() {
 	}
 
 	for _, tc := range testCases {
+		tc := tc
 		s.Run(tc.name, func() {
 			s.SetupTransferTest()
 
 			// set user gas limit above panic level in mock contract keeper
 			packetData = transfertypes.NewFungibleTokenPacketData(
-				ibctesting.TestCoin.Denom,
-				ibctesting.TestCoin.Amount.String(),
-				ibctesting.TestAccAddress,
-				s.chainB.SenderAccount.GetAddress().String(),
+				ibctesting.TestCoin.GetDenom(), ibctesting.TestCoin.Amount.String(), ibctesting.TestAccAddress, s.chainB.SenderAccount.GetAddress().String(),
 				fmt.Sprintf(`{"dest_callback": {"address":"%s", "gas_limit":"600000"}}`, ibctesting.TestAccAddress),
 			)
 
@@ -876,12 +767,15 @@ func (s *CallbacksTestSuite) TestWriteAcknowledgement() {
 			ctx = s.chainB.GetContext()
 			gasLimit := ctx.GasMeter().Limit()
 
+			chanCap := s.chainB.GetChannelCapability(s.path.EndpointB.ChannelConfig.PortID, s.path.EndpointB.ChannelID)
+
 			tc.malleate()
 
 			// callbacks module is routed as top level middleware
-			transferICS4Wrapper := GetSimApp(s.chainB).TransferKeeper.GetICS4Wrapper()
+			transferStack, ok := s.chainB.App.GetIBCKeeper().Router.GetRoute(transfertypes.ModuleName)
+			s.Require().True(ok)
 
-			err := transferICS4Wrapper.WriteAcknowledgement(ctx, packet, ack)
+			err := transferStack.(porttypes.ICS4Wrapper).WriteAcknowledgement(ctx, chanCap, packet, ack)
 
 			expPass := tc.expError == nil
 			s.AssertHasExecutedExpectedCallback(tc.callbackType, expPass)
@@ -890,14 +784,15 @@ func (s *CallbacksTestSuite) TestWriteAcknowledgement() {
 				s.Require().NoError(err)
 
 				expEvent, exists := GetExpectedEvent(
-					ctx, transferICS4Wrapper.(porttypes.PacketDataUnmarshaler), gasLimit, packet.Data,
+					transferStack.(porttypes.PacketDataUnmarshaler), gasLimit, packet.Data, packet.SourcePort,
 					packet.DestinationPort, packet.DestinationChannel, packet.Sequence, types.CallbackTypeReceivePacket, nil,
 				)
 				if exists {
 					s.Require().Contains(ctx.EventManager().Events().ToABCIEvents(), expEvent)
 				}
+
 			} else {
-				s.Require().ErrorIs(err, tc.expError)
+				s.Require().ErrorIs(tc.expError, err)
 			}
 		})
 	}
@@ -912,13 +807,13 @@ func (s *CallbacksTestSuite) TestProcessCallback() {
 		expGasConsumed   uint64
 	)
 
-	callbackError := errors.New("callbackExecutor error")
+	callbackError := fmt.Errorf("callbackExecutor error")
 
 	testCases := []struct {
 		name     string
 		malleate func()
 		expPanic bool
-		expValue any
+		expValue interface{}
 	}{
 		{
 			"success",
@@ -990,8 +885,9 @@ func (s *CallbacksTestSuite) TestProcessCallback() {
 	}
 
 	for _, tc := range testCases {
+		tc := tc
 		s.Run(tc.name, func() {
-			s.setupChains()
+			s.SetupMockFeeTest()
 
 			// set a callback data that does not allow retry
 			callbackData = types.CallbackData{
@@ -1016,10 +912,16 @@ func (s *CallbacksTestSuite) TestProcessCallback() {
 			}
 
 			tc.malleate()
-			var err error
+
+			module, _, err := s.chainA.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(s.chainA.GetContext(), ibctesting.MockFeePort)
+			s.Require().NoError(err)
+			cbs, ok := s.chainA.App.GetIBCKeeper().Router.GetRoute(module)
+			s.Require().True(ok)
+			mockCallbackStack, ok := cbs.(ibccallbacks.IBCMiddleware)
+			s.Require().True(ok)
 
 			processCallback := func() {
-				err = internal.ProcessCallback(ctx, callbackType, callbackData, callbackExecutor)
+				err = mockCallbackStack.ProcessCallback(ctx, callbackType, callbackData, callbackExecutor)
 			}
 
 			expPass := tc.expValue == nil
@@ -1031,7 +933,7 @@ func (s *CallbacksTestSuite) TestProcessCallback() {
 				s.Require().PanicsWithValue(tc.expValue, processCallback)
 			default:
 				processCallback()
-				s.Require().ErrorIs(err, tc.expValue.(error))
+				s.Require().ErrorIs(tc.expValue.(error), err)
 			}
 
 			s.Require().Equal(expGasConsumed, ctx.GasMeter().GasConsumed())
@@ -1039,49 +941,29 @@ func (s *CallbacksTestSuite) TestProcessCallback() {
 	}
 }
 
-func (s *CallbacksTestSuite) TestUnmarshalPacketDataV1() {
+func (s *CallbacksTestSuite) TestUnmarshalPacketData() {
 	s.setupChains()
-	s.path.EndpointA.ChannelConfig.PortID = ibctesting.TransferPort
-	s.path.EndpointB.ChannelConfig.PortID = ibctesting.TransferPort
-	s.path.EndpointA.ChannelConfig.Version = transfertypes.V1
-	s.path.EndpointB.ChannelConfig.Version = transfertypes.V1
-	s.path.Setup()
 
 	// We will pass the function call down the transfer stack to the transfer module
-	// transfer stack UnmarshalPacketData call order: callbacks -> transfer
-	transferStack, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(transfertypes.ModuleName)
+	// transfer stack UnmarshalPacketData call order: callbacks -> fee -> transfer
+	transferStack, ok := s.chainA.App.GetIBCKeeper().Router.GetRoute(transfertypes.ModuleName)
 	s.Require().True(ok)
 
-	unmarshalerStack, ok := transferStack.(porttypes.PacketUnmarshalerModule)
+	unmarshalerStack, ok := transferStack.(types.CallbacksCompatibleModule)
 	s.Require().True(ok)
 
-	expPacketDataICS20V1 := transfertypes.FungibleTokenPacketData{
+	expPacketData := transfertypes.FungibleTokenPacketData{
 		Denom:    ibctesting.TestCoin.Denom,
 		Amount:   ibctesting.TestCoin.Amount.String(),
 		Sender:   ibctesting.TestAccAddress,
 		Receiver: ibctesting.TestAccAddress,
 		Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s"}, "dest_callback": {"address":"%s"}}`, ibctesting.TestAccAddress, ibctesting.TestAccAddress),
 	}
+	data := expPacketData.GetBytes()
 
-	expPacketDataICS20V2 := transfertypes.InternalTransferRepresentation{
-		Token: transfertypes.Token{
-			Denom:  transfertypes.NewDenom(ibctesting.TestCoin.Denom),
-			Amount: ibctesting.TestCoin.Amount.String(),
-		},
-		Sender:   ibctesting.TestAccAddress,
-		Receiver: ibctesting.TestAccAddress,
-		Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s"}, "dest_callback": {"address":"%s"}}`, ibctesting.TestAccAddress, ibctesting.TestAccAddress),
-	}
-
-	portID := s.path.EndpointA.ChannelConfig.PortID
-	channelID := s.path.EndpointA.ChannelID
-
-	// Unmarshal ICS20 v1 packet data into v2 packet data
-	data := expPacketDataICS20V1.GetBytes()
-	packetData, version, err := unmarshalerStack.UnmarshalPacketData(s.chainA.GetContext(), portID, channelID, data)
+	packetData, err := unmarshalerStack.UnmarshalPacketData(data)
 	s.Require().NoError(err)
-	s.Require().Equal(s.path.EndpointA.ChannelConfig.Version, version)
-	s.Require().Equal(expPacketDataICS20V2, packetData)
+	s.Require().Equal(expPacketData, packetData)
 }
 
 func (s *CallbacksTestSuite) TestGetAppVersion() {
@@ -1090,11 +972,10 @@ func (s *CallbacksTestSuite) TestGetAppVersion() {
 	// Obtain an IBC stack for testing. The function call will use the top of the stack which calls
 	// directly to the channel keeper. Calling from a further down module in the stack is not necessary
 	// for this test.
-	icaControllerStack, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(icacontrollertypes.SubModuleName)
+	icaControllerStack, ok := s.chainA.App.GetIBCKeeper().Router.GetRoute(icacontrollertypes.SubModuleName)
 	s.Require().True(ok)
 
-	controllerStack, ok := icaControllerStack.(porttypes.ICS4Wrapper)
-	s.Require().True(ok)
+	controllerStack := icaControllerStack.(porttypes.ICS4Wrapper)
 	appVersion, found := controllerStack.GetAppVersion(s.chainA.GetContext(), s.path.EndpointA.ChannelConfig.PortID, s.path.EndpointA.ChannelID)
 	s.Require().True(found)
 	s.Require().Equal(s.path.EndpointA.ChannelConfig.Version, appVersion)
@@ -1104,36 +985,38 @@ func (s *CallbacksTestSuite) TestOnChanCloseInit() {
 	s.SetupICATest()
 
 	// We will pass the function call down the icacontroller stack to the icacontroller module
-	// icacontroller stack OnChanCloseInit call order: callbacks -> icacontroller
-	icaControllerStack, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(icacontrollertypes.SubModuleName)
+	// icacontroller stack OnChanCloseInit call order: callbacks -> fee -> icacontroller
+	icaControllerStack, ok := s.chainA.App.GetIBCKeeper().Router.GetRoute(icacontrollertypes.SubModuleName)
 	s.Require().True(ok)
 
-	controllerStack, ok := icaControllerStack.(porttypes.Middleware)
-	s.Require().True(ok)
+	controllerStack := icaControllerStack.(porttypes.Middleware)
 	err := controllerStack.OnChanCloseInit(s.chainA.GetContext(), s.path.EndpointA.ChannelConfig.PortID, s.path.EndpointA.ChannelID)
 	// we just check that this call is passed down to the icacontroller to return an error
-	s.Require().ErrorIs(err, errorsmod.Wrap(ibcerrors.ErrInvalidRequest, "user cannot close channel"))
+	s.Require().ErrorIs(errorsmod.Wrap(ibcerrors.ErrInvalidRequest, "user cannot close channel"), err)
 }
 
 func (s *CallbacksTestSuite) TestOnChanCloseConfirm() {
 	s.SetupICATest()
 
 	// We will pass the function call down the icacontroller stack to the icacontroller module
-	// icacontroller stack OnChanCloseConfirm call order: callbacks -> icacontroller
-	icaControllerStack, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(icacontrollertypes.SubModuleName)
+	// icacontroller stack OnChanCloseConfirm call order: callbacks -> fee -> icacontroller
+	icaControllerStack, ok := s.chainA.App.GetIBCKeeper().Router.GetRoute(icacontrollertypes.SubModuleName)
 	s.Require().True(ok)
 
-	controllerStack, ok := icaControllerStack.(porttypes.Middleware)
-	s.Require().True(ok)
+	controllerStack := icaControllerStack.(porttypes.Middleware)
 	err := controllerStack.OnChanCloseConfirm(s.chainA.GetContext(), s.path.EndpointA.ChannelConfig.PortID, s.path.EndpointA.ChannelID)
 	// we just check that this call is passed down to the icacontroller
 	s.Require().NoError(err)
 }
 
 func (s *CallbacksTestSuite) TestOnRecvPacketAsyncAck() {
-	s.setupChains()
+	s.SetupMockFeeTest()
 
-	cbs, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(ibctesting.MockPort)
+	module, _, err := s.chainA.App.GetIBCKeeper().PortKeeper.LookupModuleByPort(s.chainA.GetContext(), ibctesting.MockFeePort)
+	s.Require().NoError(err)
+	cbs, ok := s.chainA.App.GetIBCKeeper().Router.GetRoute(module)
+	s.Require().True(ok)
+	mockFeeCallbackStack, ok := cbs.(porttypes.Middleware)
 	s.Require().True(ok)
 
 	packet := channeltypes.NewPacket(
@@ -1147,7 +1030,7 @@ func (s *CallbacksTestSuite) TestOnRecvPacketAsyncAck() {
 		0,
 	)
 
-	ack := cbs.OnRecvPacket(s.chainA.GetContext(), ibcmock.Version, packet, s.chainA.SenderAccount.GetAddress())
+	ack := mockFeeCallbackStack.OnRecvPacket(s.chainA.GetContext(), packet, s.chainA.SenderAccount.GetAddress())
 	s.Require().Nil(ack)
 	s.AssertHasExecutedExpectedCallback("none", true)
 }
